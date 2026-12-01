@@ -130,6 +130,8 @@ async def registry_complaint_detail(
             },
             "incident_date": complaint.incident_date.isoformat() if complaint.incident_date else None,
             "amount_involved": complaint.amount_involved,
+            "claimed_amount": str(complaint.claimed_amount) if complaint.claimed_amount is not None else None,
+            "claimed_currency": complaint.claimed_currency,
             "matter_reference": complaint.matter_reference,
             "other_parties": complaint.other_parties,
         },
@@ -140,6 +142,8 @@ async def registry_complaint_detail(
                 "category": document.category,
                 "file_size": document.file_size,
                 "processing_status": document.processing_status,
+                "extraction_status": document.extraction_status,
+                "malware_scan_status": document.malware_scan_status,
                 "uploaded_at": document.created_at.isoformat(),
             }
             for document in complaint.documents
@@ -255,6 +259,7 @@ async def register_case(
                 reference=generate_case_reference(),
                 complaint_id=complaint.id,
                 status="open",
+                category=complaint.category,
                 registered_by_id=user.id,
                 registered_at=datetime.now(timezone.utc),
             )

@@ -46,12 +46,23 @@ def user_response(user: User) -> UserResponse:
 
 
 async def record_audit(db: AsyncSession, action: str, actor_id, request: Request, resource_id: str | None = None):
+    if action.startswith(("complaint_", "account_", "login_", "logout", "password_", "role_")):
+        resource_type = "user" if not action.startswith("complaint_") else "complaint"
+    elif action.startswith(("case_", "investigation_", "evidence_", "advocate_", "adr_", "settlement_")):
+        resource_type = "case"
+    elif action.startswith(("financial_", "instalment_")):
+        resource_type = "financial_transaction"
+    elif action.startswith("notification_"):
+        resource_type = "notification"
+    else:
+        resource_type = "resource"
     db.add(AuditLog(
         actor_id=actor_id,
         action=action,
-        resource_type="user",
+        resource_type=resource_type,
         resource_id=resource_id,
         ip_address=request.client.host if request.client else None,
+        request_id=request.headers.get("x-request-id", "")[:100] or None,
     ))
     await db.flush()
 

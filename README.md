@@ -60,9 +60,9 @@ pytest -q
 
 ## Current status
 
-The foundation includes the initial project structure, PostgreSQL/Redis configuration, SQLAlchemy models, an Alembic migration, health endpoints, role/JWT foundations, a professional frontend shell, and API integration utilities.
+The backend includes credential authentication and refresh-session rotation; complaint intake and registry review; local document storage and UTF-8 text extraction; case assignment, status history, investigation records, and tasks; ADR referrals and consent; financial obligations, idempotent transactions, and reconciliation; in-app notifications; reports; audit records; and administration endpoints.
 
-Credential login, complaint workflows, document storage, notifications, and AI integrations are explicitly pending implementation. No sample institutional records are included.
+External AI, OCR, text-to-speech, email, payments, object storage, and background-job execution are not operational integrations. PDF/image OCR is unavailable; audio jobs are not executed by a worker. Provider settings alone do not indicate that an integration is ready. No sample institutional records are included.
 
 ## Authentication
 

@@ -16,8 +16,8 @@ Access tokens expire quickly and are sent by the frontend in the Authorization h
 
 Complaint records, documents, assessments, information requests, responses, status history and formal cases are separate entities. Complainant endpoints verify record ownership. Registry endpoints require registry-officer or administrator roles.
 
-Document uploads are written to the configured local storage root and referenced by private storage keys. A provider-specific S3 adapter can replace local storage without changing route logic.
+Document uploads are written to the configured local storage root and referenced by private storage keys. Evidence access is restricted to registry staff, administrators, and investigators assigned to the case; advocates and ADR officers do not receive evidence downloads through the case API. UTF-8 plain-text extraction is local. PDF/image OCR and an S3-compatible storage adapter are not implemented.
 
-AI assessment uses a provider abstraction. With no authorised AI configuration, assessments are persisted as `pending` and clearly identified as unconfigured. AI output is structured through Pydantic and can never independently register or reject a complaint.
+Case assignment, status history, investigation notes, evidence observations, written briefing approvals, ADR consent, and fixed-precision financial workflows are persisted in PostgreSQL. Transaction requests support idempotency and are capped by the associated obligation.
 
-Email delivery uses a provider abstraction. With no approved provider configuration, notification delivery remains pending or failed and workflow operations continue.
+In-app notifications are persisted. External AI, OCR, text-to-speech, email, payments, object storage, and background-job execution are not operational integrations. Audio requests may be queued when configured, but no worker executes the jobs. Provider settings describe configuration only and do not imply end-to-end service readiness.
