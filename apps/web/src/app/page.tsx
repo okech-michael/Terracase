@@ -1,42 +1,40 @@
-import { ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, FileCheck2, Landmark, ShieldCheck } from "lucide-react";
 
 export default function HomePage() {
   return (
-    <main style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "240px 1fr" }}>
-      <aside style={{ background: "var(--nav)", color: "white", padding: "24px 20px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 700 }}>
-          <ShieldCheck size={22} />
-          TerraCase
-        </div>
-        <nav style={{ display: "grid", gap: 6, marginTop: 36 }}>
-          {["Overview", "Complaints", "Cases", "Documents", "Notifications"].map((item, index) => (
-            <div key={item} style={{ padding: "10px 12px", borderRadius: 6, background: index === 0 ? "rgba(255,255,255,.12)" : "transparent" }}>
-              {item}
-            </div>
-          ))}
+    <main className="home-page">
+      <header className="public-header">
+        <Link className="brand-lockup" href="/" aria-label="TerraCase home">
+          <span className="brand-mark" aria-hidden="true">T</span>
+          <span><strong>TerraCase</strong><small>Advocates Complaints Commission</small></span>
+        </Link>
+        <nav className="public-links" aria-label="Public navigation">
+          <Link className="button button-secondary" href="/login">Staff sign in</Link>
+          <Link className="button button-primary" href="/register">Create account</Link>
         </nav>
-      </aside>
-      <section style={{ padding: "32px 40px" }}>
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <p style={{ margin: 0, color: "var(--muted)", fontSize: 14 }}>Case management workspace</p>
-            <h1 style={{ margin: "6px 0 0", fontSize: 24 }}>Overview</h1>
+      </header>
+      <section className="public-hero">
+        <div>
+          <p className="eyebrow">Advocates Complaints Commission · Kenya</p>
+          <h1>A clear, accountable path for complaints.</h1>
+          <p>TerraCase supports the careful handling of complaints about advocates—from submission and registry review to investigation, resolution and case closure.</p>
+          <div className="button-row public-hero-actions">
+            <Link className="button button-primary" href="/register">Submit a complaint <ArrowRight size={16} /></Link>
+            <Link className="button button-secondary" href="/login">Sign in to your account</Link>
           </div>
-          <button style={{ border: "1px solid var(--line)", background: "white", padding: "9px 14px", borderRadius: 6 }}>Institution profile</button>
-        </header>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 16, marginTop: 28 }}>
-          {["New complaints", "Active cases", "Pending documents"].map((label) => (
-            <article key={label} style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20 }}>
-              <p style={{ margin: 0, color: "var(--muted)", fontSize: 14 }}>{label}</p>
-              <strong style={{ display: "block", fontSize: 28, marginTop: 12 }}>Pending setup</strong>
-            </article>
-          ))}
         </div>
-        <section style={{ marginTop: 20, background: "white", border: "1px solid var(--line)", borderRadius: 8, minHeight: 260, padding: 20 }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>System status</h2>
-          <p style={{ color: "var(--muted)", marginTop: 12 }}>Backend and database configuration are in progress. No institutional records are shown.</p>
-        </section>
+        <aside className="public-hero-card">
+          <div className="public-feature"><span className="feature-icon"><FileCheck2 size={19} /></span><span><strong>Know where matters stand</strong><small>Review the status returned for your complaint.</small></span></div>
+          <div className="public-feature"><span className="feature-icon"><ShieldCheck size={19} /></span><span><strong>Role-restricted access</strong><small>Staff and authorised participants use dedicated workspaces.</small></span></div>
+          <div className="public-feature"><span className="feature-icon"><Landmark size={19} /></span><span><strong>Institutional process</strong><small>Registry and case actions are recorded by TerraCase.</small></span></div>
+          <p className="public-feature-note">Automated AI assessment, OCR, email delivery and payment processing are not currently operational.</p>
+        </aside>
       </section>
+      <footer className="public-footer">
+        <span>TerraCase · TerraSept Solutions</span>
+        <span>For official complaints and case-related communication</span>
+      </footer>
     </main>
   );
 }

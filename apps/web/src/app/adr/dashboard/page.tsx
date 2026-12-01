@@ -1,6 +1,5 @@
-import { ProtectedRoute } from "@/components/auth/protected-route";
-import { DashboardShell } from "@/components/auth/dashboard-shell";
+import { AdrDashboard } from "@/components/workspace/dashboards";
 
 export default function Page() {
-  return <ProtectedRoute role="adr_officer"><DashboardShell title="ADR dashboard" roleLabel="ADR Officer"><p>No ADR records are available yet.</p></DashboardShell></ProtectedRoute>;
+  return <AdrDashboard />;
 }

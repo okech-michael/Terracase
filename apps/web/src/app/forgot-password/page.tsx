@@ -1,37 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { ArrowLeft, LockKeyhole } from "lucide-react";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
-  const [submitted, setSubmitted] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/v1/auth/password/forgot`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
-    setSubmitted(true);
-  }
-
   return (
     <main className="auth-shell">
-      <form className="auth-card" onSubmit={submit}>
-        <h1>Reset your password</h1>
-        {submitted ? (
-          <p>If the account exists, reset instructions will be sent.</p>
-        ) : (
-          <>
-            <p>Enter your account email address.</p>
-            <div className="field"><label htmlFor="email">Email address</label><input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
-            <button className="primary-button" type="submit">Continue</button>
-          </>
-        )}
-        <div className="auth-links"><Link href="/login">Back to sign in</Link></div>
-      </form>
+      <section className="auth-card">
+        <Link className="auth-back" href="/login"><ArrowLeft size={15} /> Back to sign in</Link>
+        <div className="auth-brand"><span className="brand-mark" aria-hidden="true"><LockKeyhole size={19} /></span><span>TerraCase<small>Account access</small></span></div>
+        <h1>Password recovery</h1>
+        <p>Requesting a reset is not available yet.</p>
+        <div className="notice notice-warning">
+          <LockKeyhole size={18} aria-hidden="true" />
+          <div><strong>Reset email delivery is not operational.</strong><br />The backend stores a reset-token hash but does not send or return the token. No reset request was submitted, and no instructions will be sent.</div>
+        </div>
+        <p className="muted-copy">Contact your TerraCase administrator or the institution’s support channel to recover account access.</p>
+        <Link className="button button-primary auth-submit" href="/login">Return to sign in</Link>
+      </section>
     </main>
   );
 }
