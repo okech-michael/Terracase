@@ -216,14 +216,14 @@ export function AuthExperience({ initialMode }: { initialMode: AuthMode }) {
                 </form>
 
                 {demoEnabled && (
-                  <details className="demo-signin auth-demo">
+                  <details className="demo-signin auth-demo" open>
                     <summary>
                       <span className="demo-signin-heading">
                         <span><FlaskConical size={16} /></span>
-                        <span><strong>Demo access</strong><small>For local demonstrations only</small></span>
+                        <span><strong>Demo accounts</strong><small>One-click sample workspaces</small></span>
                       </span>
                     </summary>
-                    <p>Choose a test workspace. Demo sessions cannot access administrator accounts.</p>
+                    <p>Choose a sample role to sign in. Demo sessions cannot access administrator accounts.</p>
                     {mode === "signin" && demoError && <ErrorState message={demoError} />}
                     <div className="demo-role-grid">
                       {demoRoles.map(({ role, label }) => (

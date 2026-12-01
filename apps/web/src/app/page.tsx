@@ -2,7 +2,6 @@ import Link from "next/link";
 import {
   ArrowRight,
   FileCheck2,
-  Landmark,
   MessageSquareText,
   ShieldCheck,
 } from "lucide-react";
@@ -15,59 +14,51 @@ const courtroomImage =
 export default function HomePage() {
   return (
     <main className="landing-page">
-      <header className="landing-header">
-        <Link className="brand-lockup landing-brand" href="/" aria-label="TerraCase home">
-          <span className="brand-mark" aria-hidden="true">T</span>
-          <span>
-            <strong>TerraCase</strong>
-            <small>Advocates Complaints Commission</small>
-          </span>
-        </Link>
-        <nav className="landing-nav" aria-label="Main navigation">
-          <a href="#process">How it works</a>
-          <a href="#principles">Our principles</a>
-          <Link className="button button-secondary" href="/login">Sign in</Link>
-          <Link className="button button-primary" href="/register">Start a complaint</Link>
-        </nav>
-      </header>
+      <div
+        className="landing-masthead"
+        style={{
+          backgroundImage: `linear-gradient(105deg, rgba(6, 28, 43, 0.72) 0%, rgba(8, 36, 52, 0.53) 58%, rgba(8, 36, 52, 0.38) 100%), url("${highCourtImage}")`,
+        }}
+      >
+        <header className="landing-header">
+          <Link className="brand-lockup landing-brand" href="/" aria-label="TerraCase home">
+            <span className="brand-mark" aria-hidden="true">T</span>
+            <span>
+              <strong>TerraCase</strong>
+              <small>Advocates Complaints Commission</small>
+            </span>
+          </Link>
+          <nav className="landing-nav" aria-label="Main navigation">
+            <a href="#process">How it works</a>
+            <a href="#principles">Our principles</a>
+            <Link className="button button-secondary" href="/login">Sign in</Link>
+            <Link className="button button-primary" href="/register">Start a complaint</Link>
+          </nav>
+        </header>
 
-      <section className="landing-hero">
-        <div className="landing-hero-copy">
-          <p className="landing-eyebrow"><span /> Advocates Complaints Commission · Kenya</p>
-          <h1>A more considered way to seek <em>accountability.</em></h1>
-          <p className="landing-hero-description">
-            A clear place to submit a complaint about an advocate, follow its progress,
-            and understand the next step in the process.
-          </p>
-          <div className="landing-actions">
-            <Link className="button button-primary" href="/register">
-              Submit a complaint <ArrowRight size={16} />
-            </Link>
-            <Link className="landing-text-link" href="/login">
-              Sign in to your account
-            </Link>
+        <section className="landing-hero">
+          <div className="landing-hero-copy">
+            <p className="landing-eyebrow"><span /> Advocates Complaints Commission of Kenya</p>
+            <h1>A more considered way to seek <em>accountability.</em></h1>
+            <p className="landing-hero-description">
+              A clear place to submit a complaint about an advocate, follow its progress,
+              and understand the next step in the process.
+            </p>
+            <div className="landing-actions">
+              <Link className="button button-primary" href="/register">
+                Submit a complaint <ArrowRight size={16} />
+              </Link>
+              <Link className="landing-text-link" href="/login">
+                Sign in to your account
+              </Link>
+            </div>
+            <div className="landing-assurance">
+              <ShieldCheck size={17} />
+              <span>Handled through an accountable, human-led process</span>
+            </div>
           </div>
-          <div className="landing-assurance">
-            <ShieldCheck size={17} />
-            <span>Handled through an accountable, human-led process</span>
-          </div>
-        </div>
-        <figure className="landing-hero-visual">
-          <img
-            src={highCourtImage}
-            alt="The Kenya High Court building in Nairobi"
-            fetchPriority="high"
-          />
-          <figcaption className="landing-image-label">
-            <span>JUSTICE · PROCESS · ACCOUNTABILITY</span>
-            <strong>A clear path begins with being heard.</strong>
-          </figcaption>
-          <div className="landing-visual-note">
-            <span className="landing-visual-icon"><Landmark size={18} /></span>
-            <span><strong>TerraCase</strong><small>Advocates Complaints Commission</small></span>
-          </div>
-        </figure>
-      </section>
+        </section>
+      </div>
 
       <section className="landing-process" id="process">
         <div className="landing-section-heading">
