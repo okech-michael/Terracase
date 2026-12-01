@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     auth_cookie_name: str = "terracase_refresh"
     auth_cookie_secure: bool = False
     app_cors_origins: str = "http://localhost:3000"
+    ai_provider: str = "none"
+    ai_api_key: str | None = None
+    ai_model: str | None = None
+    document_storage_root: str = "var/documents"
+    email_provider: str = "none"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

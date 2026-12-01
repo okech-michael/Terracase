@@ -48,3 +48,27 @@ Administrator-only endpoints:
 
 - `GET /api/v1/auth/users`
 - `PATCH /api/v1/auth/users/{user_id}`
+
+## Complaint intake
+
+- `POST /api/v1/complaints`
+- `GET /api/v1/complaints/my`
+- `GET /api/v1/complaints/{complaint_id}`
+- `POST /api/v1/complaints/{complaint_id}/documents`
+- `GET /api/v1/complaints/{complaint_id}/documents/{document_id}`
+- `POST /api/v1/complaints/{complaint_id}/responses`
+- `GET /api/v1/complaints/{complaint_id}/timeline`
+- `POST /api/v1/complaints/{complaint_id}/assess`
+- `GET /api/v1/complaints/{complaint_id}/assessment`
+
+Complainant endpoints require an authenticated account and enforce ownership.
+
+## Registry
+
+- `GET /api/v1/registry/complaints`
+- `GET /api/v1/registry/complaints/{complaint_id}`
+- `POST /api/v1/registry/complaints/{complaint_id}/request-information`
+- `POST /api/v1/registry/complaints/{complaint_id}/review`
+- `POST /api/v1/registry/complaints/{complaint_id}/register-case`
+
+Registry routes require the registry-officer or administrator role.

@@ -16,6 +16,10 @@ class ComplaintStatus(str, enum.Enum):
     ACCEPTED = "accepted"
     REJECTED = "rejected"
     CLOSED = "closed"
+    AWAITING_INFORMATION = "awaiting_information"
+    REGISTRY_REVIEW = "registry_review"
+    CASE_REGISTERED = "case_registered"
+    OUT_OF_SCOPE = "out_of_scope"
 
 
 class CaseStatus(str, enum.Enum):
@@ -55,13 +59,33 @@ class Complaint(Base, UUIDMixin, TimestampMixin):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str] = mapped_column(String(100), nullable=False)
-    status: Mapped[ComplaintStatus] = mapped_column(Enum(ComplaintStatus, name="complaint_status"), default=ComplaintStatus.DRAFT, nullable=False)
+    status: Mapped[ComplaintStatus] = mapped_column(
+        Enum(ComplaintStatus, name="complaint_status", values_callable=lambda enum: [item.value for item in enum]),
+        default=ComplaintStatus.SUBMITTED,
+        nullable=False,
+    )
     complainant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     advocate_name: Mapped[str | None] = mapped_column(String(255))
+    advocate_law_firm: Mapped[str | None] = mapped_column(String(255))
+    advocate_reference: Mapped[str | None] = mapped_column(String(255))
+    advocate_contact: Mapped[str | None] = mapped_column(String(255))
+    complainant_phone: Mapped[str | None] = mapped_column(String(50))
+    complainant_address: Mapped[str | None] = mapped_column(Text)
+    preferred_communication: Mapped[str | None] = mapped_column(String(50))
+    incident_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    amount_involved: Mapped[str | None] = mapped_column(String(100))
+    matter_reference: Mapped[str | None] = mapped_column(String(255))
+    other_parties: Mapped[str | None] = mapped_column(Text)
+    declaration_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    privacy_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     completeness_status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
     complainant: Mapped[User] = relationship(foreign_keys=[complainant_id])
     case: Mapped["Case | None"] = relationship(back_populates="complaint", uselist=False)
     documents: Mapped[list["Document"]] = relationship(back_populates="complaint")
+    assessments: Mapped[list["ComplaintAssessment"]] = relationship(back_populates="complaint")
+    information_requests: Mapped[list["ComplaintInformationRequest"]] = relationship(back_populates="complaint")
+    responses: Mapped[list["ComplaintResponse"]] = relationship(back_populates="complaint")
+    status_history: Mapped[list["ComplaintStatusHistory"]] = relationship(back_populates="complaint")
     __table_args__ = (Index("ix_complaints_status_created", "status", "created_at"),)
 
 
@@ -69,8 +93,14 @@ class Case(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "cases"
     reference: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
     complaint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("complaints.id"), unique=True, nullable=False)
-    status: Mapped[CaseStatus] = mapped_column(Enum(CaseStatus, name="case_status"), default=CaseStatus.OPEN, nullable=False)
+    status: Mapped[CaseStatus] = mapped_column(
+        Enum(CaseStatus, name="case_status", values_callable=lambda enum: [item.value for item in enum]),
+        default=CaseStatus.OPEN,
+        nullable=False,
+    )
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    registered_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     complaint: Mapped[Complaint] = relationship(back_populates="case")
     assignments: Mapped[list["CaseAssignment"]] = relationship(back_populates="case")
     activities: Mapped[list["CaseActivity"]] = relationship(back_populates="case")
@@ -101,6 +131,7 @@ class Document(Base, UUIDMixin, TimestampMixin):
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     category: Mapped[str] = mapped_column(String(100), nullable=False)
     processing_status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
+    uploaded_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     complaint: Mapped[Complaint | None] = relationship(back_populates="documents")
 
 
@@ -147,3 +178,50 @@ class PasswordResetToken(Base, UUIDMixin, TimestampMixin):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ComplaintAssessment(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "complaint_assessments"
+    complaint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(40), nullable=False)
+    completeness_score: Mapped[int | None] = mapped_column(Integer)
+    missing_information: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    missing_documents: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    unclear_statements: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    clarification_questions: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    extracted_key_information: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    jurisdiction_concern: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[str] = mapped_column(String(20), default="unknown", nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    complaint: Mapped[Complaint] = relationship(back_populates="assessments")
+    __table_args__ = (Index("ix_complaint_assessment_status", "complaint_id", "status"),)
+
+
+class ComplaintInformationRequest(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "complaint_information_requests"
+    complaint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), index=True, nullable=False)
+    requested_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    required_items: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    complaint: Mapped[Complaint] = relationship(back_populates="information_requests")
+
+
+class ComplaintResponse(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "complaint_responses"
+    complaint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), index=True, nullable=False)
+    submitted_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    request_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("complaint_information_requests.id", ondelete="SET NULL"), index=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    complaint: Mapped[Complaint] = relationship(back_populates="responses")
+
+
+class ComplaintStatusHistory(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "complaint_status_history"
+    complaint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), index=True, nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    from_status: Mapped[str | None] = mapped_column(String(40))
+    to_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    complaint: Mapped[Complaint] = relationship(back_populates="status_history")

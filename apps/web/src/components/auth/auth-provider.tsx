@@ -18,6 +18,7 @@ type AuthContextValue = {
   login: (email: string, password: string) => Promise<UserProfile>;
   register: (name: string, email: string, password: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
+  authorizedRequest: (path: string, options?: RequestInit) => Promise<any>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -87,8 +88,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   };
 
+  const authorizedRequest = async (path: string, options: RequestInit = {}) => {
+    if (!accessToken) throw new Error("Authentication required");
+    return apiRequest(path, {
+      ...options,
+      headers: { Authorization: `Bearer ${accessToken}`, ...options.headers },
+    });
+  };
+
   return (
-    <AuthContext.Provider value={{ user, accessToken, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, accessToken, loading, login, register, logout, authorizedRequest }}>
       {children}
     </AuthContext.Provider>
   );

@@ -9,6 +9,8 @@ __pycache__/
 .ruff_cache/
 htmlcov/
 .coverage
+var/
+apps/api/var/
 dist/
 coverage/
 *.log

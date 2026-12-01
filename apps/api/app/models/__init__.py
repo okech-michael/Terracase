@@ -8,6 +8,10 @@ from app.models.models import (
     Notification,
     Role,
     User,
+    ComplaintAssessment,
+    ComplaintInformationRequest,
+    ComplaintResponse,
+    ComplaintStatusHistory,
 )
 
 __all__ = [
@@ -20,4 +24,8 @@ __all__ = [
     "Notification",
     "Role",
     "User",
+    "ComplaintAssessment",
+    "ComplaintInformationRequest",
+    "ComplaintResponse",
+    "ComplaintStatusHistory",
 ]

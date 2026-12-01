@@ -11,3 +11,13 @@ Authentication uses Argon2 password verification and signed JWT access tokens. R
 Public registration creates complainant accounts only. Institutional roles must be assigned through an administrator route or the secure bootstrap command.
 
 Access tokens expire quickly and are sent by the frontend in the Authorization header. Refresh tokens use HttpOnly, SameSite=strict cookies, are stored only as SHA-256 hashes, expire after a configured period, rotate after use, and are revoked on logout or password change.
+
+## Complaint workflow
+
+Complaint records, documents, assessments, information requests, responses, status history and formal cases are separate entities. Complainant endpoints verify record ownership. Registry endpoints require registry-officer or administrator roles.
+
+Document uploads are written to the configured local storage root and referenced by private storage keys. A provider-specific S3 adapter can replace local storage without changing route logic.
+
+AI assessment uses a provider abstraction. With no authorised AI configuration, assessments are persisted as `pending` and clearly identified as unconfigured. AI output is structured through Pydantic and can never independently register or reject a complaint.
+
+Email delivery uses a provider abstraction. With no approved provider configuration, notification delivery remains pending or failed and workflow operations continue.

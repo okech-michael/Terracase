@@ -1,0 +1,382 @@
+import json
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import Response
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.api.routes.auth import get_current_user, record_audit
+from app.core.database import get_db
+from app.models.base import RoleName
+from app.models.models import (
+    Case,
+    CaseActivity,
+    Complaint,
+    ComplaintStatus,
+    ComplaintAssessment,
+    ComplaintInformationRequest,
+    ComplaintResponse,
+    ComplaintStatusHistory,
+    Document,
+    Notification,
+    User,
+)
+from app.schemas.complaints import (
+    AssessmentResponse,
+    CaseResponse,
+    ComplaintCreate,
+    ComplaintDetail,
+    ComplaintResponseCreate,
+    ComplaintResponse as ComplaintListResponse,
+    InformationRequestCreate,
+    ReviewRequest,
+)
+from app.services.reference_service import generate_case_reference, generate_complaint_reference
+from app.services.storage import LocalDocumentStorage
+from app.services.ai import get_assessment_provider
+from app.services.email import get_email_provider
+
+router = APIRouter(prefix="/complaints", tags=["Complaints"])
+storage = LocalDocumentStorage()
+ALLOWED_TYPES = {
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+    "text/plain",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+
+
+def complaint_response(complaint: Complaint) -> ComplaintListResponse:
+    return ComplaintListResponse(
+        id=str(complaint.id),
+        reference=complaint.reference,
+        title=complaint.title,
+        category=complaint.category,
+        status=complaint.status.value,
+        completeness_status=complaint.completeness_status,
+        advocate_name=complaint.advocate_name,
+        incident_date=complaint.incident_date,
+        amount_involved=complaint.amount_involved,
+        created_at=complaint.created_at,
+        updated_at=complaint.updated_at,
+        case_reference=complaint.case.reference if complaint.case else None,
+    )
+
+
+def require_registry(user: User) -> User:
+    if user.role.name not in {RoleName.REGISTRY_OFFICER, RoleName.ADMIN}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registry permissions required")
+    return user
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_complaint(
+    payload: ComplaintCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if user.role.name != RoleName.COMPLAINANT:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only complainants may submit complaints")
+    if not payload.declaration_accepted or not payload.privacy_accepted:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Declaration and privacy acknowledgements are required")
+    complaint = Complaint(
+        reference=generate_complaint_reference(),
+        title=payload.title.strip(),
+        description=payload.description.strip(),
+        category=payload.category.strip(),
+        status=ComplaintStatus.SUBMITTED,
+        complainant_id=user.id,
+        advocate_name=payload.advocate_name.strip() if payload.advocate_name else None,
+        advocate_law_firm=payload.advocate_law_firm.strip() if payload.advocate_law_firm else None,
+        advocate_reference=payload.advocate_reference.strip() if payload.advocate_reference else None,
+        advocate_contact=payload.advocate_contact.strip() if payload.advocate_contact else None,
+        complainant_phone=payload.complainant_phone.strip() if payload.complainant_phone else None,
+        complainant_address=payload.complainant_address.strip() if payload.complainant_address else None,
+        preferred_communication=payload.preferred_communication,
+        incident_date=payload.incident_date,
+        amount_involved=payload.amount_involved.strip() if payload.amount_involved else None,
+        matter_reference=payload.matter_reference.strip() if payload.matter_reference else None,
+        other_parties=payload.other_parties.strip() if payload.other_parties else None,
+        declaration_accepted=True,
+        privacy_accepted=True,
+        completeness_status="pending",
+    )
+    db.add(complaint)
+    await db.flush()
+    db.add(ComplaintStatusHistory(
+        complaint_id=complaint.id,
+        actor_id=user.id,
+        from_status=None,
+        to_status="submitted",
+        note="Complaint submitted by complainant",
+    ))
+    db.add(Notification(
+        user_id=user.id,
+        title="Complaint submitted",
+        body=f"Your complaint {complaint.reference} was submitted for preliminary assessment.",
+        channel="in_app",
+    ))
+    await record_audit(db, "complaint_submitted", user.id, request, str(complaint.id))
+    await db.commit()
+    await db.refresh(complaint, attribute_names=["case"])
+    return complaint_response(complaint)
+
+
+@router.get("/my")
+async def my_complaints(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(Complaint).options(selectinload(Complaint.case)).where(
+            Complaint.complainant_id == user.id
+        ).order_by(Complaint.created_at.desc())
+    )
+    return [complaint_response(item) for item in result.scalars().all()]
+
+
+async def get_owned_complaint(complaint_id: str, user: User, db: AsyncSession) -> Complaint:
+    result = await db.execute(
+        select(Complaint).options(
+            selectinload(Complaint.case),
+            selectinload(Complaint.documents),
+            selectinload(Complaint.assessments),
+            selectinload(Complaint.information_requests),
+            selectinload(Complaint.responses),
+            selectinload(Complaint.status_history),
+        ).where(Complaint.id == complaint_id)
+    )
+    complaint = result.scalar_one_or_none()
+    if not complaint:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Complaint not found")
+    if complaint.complainant_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Complaint access denied")
+    return complaint
+
+
+@router.get("/{complaint_id}")
+async def get_complaint(
+    complaint_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    data = ComplaintDetail(
+        id=str(complaint.id),
+        reference=complaint.reference,
+        title=complaint.title,
+        description=complaint.description,
+        category=complaint.category,
+        status=complaint.status.value,
+        completeness_status=complaint.completeness_status,
+        advocate_name=complaint.advocate_name,
+        advocate_law_firm=complaint.advocate_law_firm,
+        advocate_reference=complaint.advocate_reference,
+        advocate_contact=complaint.advocate_contact,
+        complainant_phone=complaint.complainant_phone,
+        complainant_address=complaint.complainant_address,
+        preferred_communication=complaint.preferred_communication,
+        incident_date=complaint.incident_date,
+        amount_involved=complaint.amount_involved,
+        matter_reference=complaint.matter_reference,
+        other_parties=complaint.other_parties,
+        created_at=complaint.created_at,
+        updated_at=complaint.updated_at,
+        case_reference=complaint.case.reference if complaint.case else None,
+    )
+    return data
+
+
+@router.post("/{complaint_id}/documents")
+async def upload_document(
+    complaint_id: str,
+    request: Request,
+    document_type: str = "Other",
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    content = await file.read(MAX_UPLOAD_SIZE + 1)
+    if len(content) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File exceeds 10 MB")
+    if file.content_type not in ALLOWED_TYPES:
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Unsupported document type")
+    if not document_type.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Document type is required")
+    _path, storage_key = storage.save(str(complaint.id), file.filename or "document", content)
+    document = Document(
+        complaint_id=complaint.id,
+        file_name=file.filename or "document",
+        storage_key=storage_key,
+        content_type=file.content_type or "application/octet-stream",
+        file_size=len(content),
+        category=document_type.strip(),
+        processing_status="pending",
+        uploaded_by_id=user.id,
+    )
+    db.add(document)
+    await record_audit(db, "complaint_document_uploaded", user.id, request, str(complaint.id))
+    await db.commit()
+    return {"id": str(document.id), "file_name": document.file_name, "processing_status": document.processing_status}
+
+
+@router.get("/{complaint_id}/documents/{document_id}")
+async def download_document(
+    complaint_id: str,
+    document_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    document = await db.get(Document, document_id)
+    if not document or document.complaint_id != complaint.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    try:
+        content = storage.read(document.storage_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored document unavailable") from exc
+    return Response(content=content, media_type=document.content_type, headers={"Content-Disposition": f"inline; filename=\"{document.file_name}\""})
+
+
+@router.post("/{complaint_id}/responses")
+async def respond_to_information_request(
+    complaint_id: str,
+    payload: ComplaintResponseCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    request_id = None
+    if payload.request_id:
+        information_request = await db.get(ComplaintInformationRequest, payload.request_id)
+        if not information_request or information_request.complaint_id != complaint.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Information request not found")
+        request_id = information_request.id
+        information_request.resolved_at = datetime.now(timezone.utc)
+    response = ComplaintResponse(
+        complaint_id=complaint.id,
+        submitted_by_id=user.id,
+        request_id=request_id,
+        message=payload.message.strip(),
+    )
+    db.add(response)
+    complaint.status = ComplaintStatus.REGISTRY_REVIEW
+    complaint.completeness_status = "clarification_received"
+    db.add(ComplaintStatusHistory(
+        complaint_id=complaint.id,
+        actor_id=user.id,
+        from_status="awaiting_information",
+        to_status="registry_review",
+        note="Complainant submitted an information response",
+    ))
+    db.add(Notification(
+        user_id=user.id,
+        title="Response received",
+        body=f"TerraCase recorded your additional response for complaint {complaint.reference}.",
+        channel="in_app",
+    ))
+    await record_audit(db, "complaint_information_received", user.id, request, str(complaint.id))
+    await db.commit()
+    return {"id": str(response.id)}
+
+
+@router.post("/{complaint_id}/assess")
+async def assess_complaint(
+    complaint_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    provider = get_assessment_provider()
+    assessment_data = await provider.assess({
+        "title": complaint.title,
+        "description": complaint.description,
+        "category": complaint.category,
+        "advocate_name": complaint.advocate_name,
+        "incident_date": complaint.incident_date.isoformat() if complaint.incident_date else None,
+        "amount_involved": complaint.amount_involved,
+        "document_count": len(complaint.documents),
+    })
+    assessment = ComplaintAssessment(
+        complaint_id=complaint.id,
+        status=assessment_data.status,
+        completeness_score=assessment_data.completeness_score,
+        missing_information=json.dumps(assessment_data.missing_information),
+        missing_documents=json.dumps(assessment_data.missing_documents),
+        unclear_statements=json.dumps(assessment_data.unclear_statements),
+        clarification_questions=json.dumps(assessment_data.clarification_questions),
+        extracted_key_information=json.dumps(assessment_data.extracted_key_information),
+        explanation=assessment_data.explanation,
+        jurisdiction_concern=assessment_data.jurisdiction_concern,
+        confidence=assessment_data.confidence,
+        provider=provider.name,
+    )
+    db.add(assessment)
+    complaint.completeness_status = assessment_data.status
+    db.add(ComplaintStatusHistory(
+        complaint_id=complaint.id,
+        actor_id=user.id,
+        from_status=complaint.status.value,
+        to_status=complaint.status.value,
+        note=f"AI assessment {assessment_data.status}",
+    ))
+    await record_audit(db, "complaint_assessment_requested", user.id, request, str(complaint.id))
+    await db.commit()
+    return {
+        "id": str(assessment.id),
+        "status": assessment.status,
+        "provider": assessment.provider,
+        "explanation": assessment.explanation,
+    }
+
+
+@router.get("/{complaint_id}/assessment")
+async def get_assessment(
+    complaint_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    if not complaint.assessments:
+        return None
+    assessment = max(complaint.assessments, key=lambda item: item.created_at)
+    return AssessmentResponse(
+        id=str(assessment.id),
+        status=assessment.status,
+        completeness_score=assessment.completeness_score,
+        missing_information=json.loads(assessment.missing_information),
+        missing_documents=json.loads(assessment.missing_documents),
+        unclear_statements=json.loads(assessment.unclear_statements),
+        clarification_questions=json.loads(assessment.clarification_questions),
+        extracted_key_information=json.loads(assessment.extracted_key_information),
+        explanation=assessment.explanation,
+        jurisdiction_concern=assessment.jurisdiction_concern,
+        confidence=assessment.confidence,
+        provider=assessment.provider,
+        created_at=assessment.created_at,
+    )
+
+
+@router.get("/{complaint_id}/timeline")
+async def complaint_timeline(
+    complaint_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    return [
+        {
+            "to_status": item.to_status,
+            "note": item.note,
+            "created_at": item.created_at.isoformat(),
+        }
+        for item in sorted(complaint.status_history, key=lambda value: value.created_at)
+    ]
