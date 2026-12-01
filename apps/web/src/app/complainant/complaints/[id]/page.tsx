@@ -4,6 +4,8 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { useAuth } from "@/components/auth/auth-provider";
+import { DashboardShell } from "@/components/auth/dashboard-shell";
+import { AlertTriangle, FileText, Scale } from "lucide-react";
 
 function ComplaintDetail() {
   const params = useParams<{ id: string }>();
@@ -25,24 +27,54 @@ function ComplaintDetail() {
   if (!complaint) return <main className="auth-shell"><p>Loading complaint...</p></main>;
 
   return (
-    <main style={{ padding: "32px 40px", maxWidth: 1000, margin: "0 auto" }}>
-      <p style={{ color: "var(--muted)", margin: 0 }}>Complaint</p>
-      <h1 style={{ fontSize: 24 }}>{complaint.reference}</h1>
-      <p><strong>{complaint.status.replaceAll("_", " ")}</strong>{complaint.case_reference ? ` — Case ${complaint.case_reference}` : ""}</p>
-      <section style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20, marginTop: 20 }}>
-        <h2>{complaint.title}</h2><p>{complaint.description}</p>
-        <p><strong>Category:</strong> {complaint.category}</p>
-        {complaint.advocate_name && <p><strong>Advocate:</strong> {complaint.advocate_name}</p>}
-      </section>
-      <section style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20, marginTop: 16 }}>
-        <h2>AI completeness assessment</h2>
-        {assessment ? <p>{assessment.explanation}</p> : <p style={{ color: "var(--muted)" }}>No assessment has been generated yet.</p>}
-      </section>
-      <section style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20, marginTop: 16 }}>
-        <h2>Status timeline</h2>
-        {timeline.length ? timeline.map((item, index) => <p key={index}><strong>{item.to_status.replaceAll("_", " ")}</strong><br /><small>{item.note}</small></p>) : <p style={{ color: "var(--muted)" }}>No status updates are available.</p>}
-      </section>
-    </main>
+    <DashboardShell title="Complaint status" roleLabel="Complainant" active="Complaints">
+      <div className="detail-layout">
+        <div className="detail-main">
+          <section className="panel">
+            <div className="detail-section detail-banner">
+              <div><h2>{complaint.title}</h2><p>{complaint.reference}{complaint.case_reference ? ` · Case ${complaint.case_reference}` : ""}</p></div>
+              <span className="status-pill blue">{complaint.status.replaceAll("_", " ")}</span>
+            </div>
+            <div className="detail-section">
+              <h3>Complaint details</h3>
+              <p>{complaint.description}</p>
+              <div className="summary-grid">
+                <div className="summary-item"><small>Category</small><strong>{complaint.category}</strong></div>
+                <div className="summary-item"><small>Advocate</small><strong>{complaint.advocate_name ?? "Not provided"}</strong></div>
+                <div className="summary-item"><small>Amount involved</small><strong>{complaint.amount_involved ?? "Not provided"}</strong></div>
+              </div>
+            </div>
+          </section>
+          <section className="panel">
+            <div className="panel-header"><h3><Scale size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />Completeness assessment</h3></div>
+            <div className="detail-section">
+              {assessment ? (
+                <>
+                  <div className="recommendation"><strong>{assessment.status?.replaceAll("_", " ")}</strong><p>{assessment.explanation}</p></div>
+                  <p><AlertTriangle size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />AI output is for officer review and does not decide the complaint.</p>
+                </>
+              ) : <p style={{ color: "#89958e" }}>No assessment has been generated yet. Registry review may take additional time.</p>}
+            </div>
+          </section>
+        </div>
+        <aside className="detail-side">
+          <section className="panel">
+            <div className="panel-header"><h3>Status timeline</h3></div>
+            <div className="timeline-list">
+              {timeline.length ? timeline.map((item, index) => (
+                <div className="timeline-row" key={index}><span className="timeline-dot" /><div><strong>{item.to_status.replaceAll("_", " ")}</strong><small>{item.note}</small></div></div>
+              )) : (
+                <div className="timeline-row"><span className="timeline-dot" /><div><strong>Submitted</strong><small>Your complaint is recorded in TerraCase.</small></div></div>
+              )}
+            </div>
+          </section>
+          <section className="panel">
+            <div className="panel-header"><h3>Supporting documents</h3></div>
+            <div className="detail-section"><p><FileText size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />Upload documents after submitting additional information.</p></div>
+          </section>
+        </aside>
+      </div>
+    </DashboardShell>
   );
 }
 

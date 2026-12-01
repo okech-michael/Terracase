@@ -9,7 +9,7 @@ export default function ForgotPasswordPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/v1/auth/password/forgot`, {
+    await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? ""}/api/v1/auth/password/forgot`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),

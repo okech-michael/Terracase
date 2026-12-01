@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import json
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -13,16 +14,21 @@ from app.models.models import (
     AuditLog,
     Case,
     CaseActivity,
+    CaseAssignment,
+    CaseStatus,
     Complaint,
     ComplaintStatus,
     ComplaintAssessment,
     ComplaintInformationRequest,
     ComplaintStatusHistory,
     Notification,
+    Role,
     User,
 )
 from app.schemas.complaints import CaseResponse, InformationRequestCreate, ReviewRequest
+from app.schemas.workflows import CaseAssignmentCreate
 from app.services.reference_service import generate_case_reference
+from app.services.ai import get_assessment_provider
 
 router = APIRouter(prefix="/registry", tags=["Registry"])
 
@@ -84,6 +90,155 @@ async def get_complaint_for_registry(complaint_id: str, db: AsyncSession) -> Com
     if not complaint:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Complaint not found")
     return complaint
+
+
+@router.get("/cases")
+async def list_cases(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    require_registry(user)
+    result = await db.execute(
+        select(Case)
+        .options(
+            selectinload(Case.complaint),
+            selectinload(Case.assignments).selectinload(CaseAssignment.user).selectinload(User.role),
+        )
+        .order_by(Case.created_at.desc())
+    )
+    return [
+        {
+            "id": str(case.id),
+            "reference": case.reference,
+            "title": case.complaint.title,
+            "status": case.status.value,
+            "assignments": [
+                {
+                    "user_id": str(assignment.user.id),
+                    "name": assignment.user.full_name,
+                    "role": assignment.role_at_assignment.value,
+                    "active": assignment.active,
+                }
+                for assignment in case.assignments
+            ],
+        }
+        for case in result.scalars().all()
+    ]
+
+
+@router.get("/assignable-users")
+async def list_assignable_users(
+    role: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    require_registry(user)
+    try:
+        target_role = RoleName(role)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid assignment role") from exc
+    if target_role not in {RoleName.INVESTIGATOR, RoleName.ADR_OFFICER, RoleName.ADVOCATE}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This role cannot be assigned to cases")
+    result = await db.execute(
+        select(User)
+        .join(Role, User.role_id == Role.id)
+        .where(Role.name == target_role, User.is_active.is_(True))
+        .order_by(User.full_name)
+    )
+    return [{"id": str(item.id), "name": item.full_name, "role": target_role.value} for item in result.scalars().all()]
+
+
+@router.post("/cases/{case_id}/assignments")
+async def assign_case(
+    case_id: UUID,
+    payload: CaseAssignmentCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    require_registry(user)
+    case = await db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+    assignee = await db.scalar(
+        select(User).options(selectinload(User.role)).where(User.id == payload.user_id)
+    )
+    if not assignee or assignee.role.name.value != payload.role:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected user does not have the requested role")
+    assignment = await db.scalar(
+        select(CaseAssignment).where(
+            CaseAssignment.case_id == case.id,
+            CaseAssignment.user_id == assignee.id,
+        )
+    )
+    if assignment:
+        if assignment.role_at_assignment.value != payload.role:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Existing case assignment has a different role")
+        assignment.active = True
+    else:
+        assignment = CaseAssignment(
+            case_id=case.id,
+            user_id=assignee.id,
+            role_at_assignment=assignee.role.name,
+            active=True,
+        )
+        db.add(assignment)
+    if payload.role == RoleName.INVESTIGATOR.value and case.status == CaseStatus.OPEN:
+        case.status = CaseStatus.ASSIGNED
+    await record_audit(db, "case_assigned", user.id, request, str(case.id))
+    await db.commit()
+    return {"case_id": str(case.id), "user_id": str(assignee.id), "role": payload.role, "active": True}
+
+
+@router.post("/complaints/{complaint_id}/assess")
+async def assess_registry_complaint(
+    complaint_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    require_registry(user)
+    complaint = await get_complaint_for_registry(complaint_id, db)
+    provider = get_assessment_provider()
+    assessment_data = await provider.assess({
+        "title": complaint.title,
+        "description": complaint.description,
+        "category": complaint.category,
+        "advocate_name": complaint.advocate_name,
+        "incident_date": complaint.incident_date.isoformat() if complaint.incident_date else None,
+        "amount_involved": complaint.amount_involved,
+        "document_count": len(complaint.documents),
+    })
+    assessment = ComplaintAssessment(
+        complaint_id=complaint.id,
+        status=assessment_data.status,
+        completeness_score=assessment_data.completeness_score,
+        missing_information=json.dumps(assessment_data.missing_information),
+        missing_documents=json.dumps(assessment_data.missing_documents),
+        unclear_statements=json.dumps(assessment_data.unclear_statements),
+        clarification_questions=json.dumps(assessment_data.clarification_questions),
+        extracted_key_information=json.dumps(assessment_data.extracted_key_information),
+        explanation=assessment_data.explanation,
+        jurisdiction_concern=assessment_data.jurisdiction_concern,
+        confidence=assessment_data.confidence,
+        provider=provider.name,
+    )
+    db.add(assessment)
+    complaint.completeness_status = assessment_data.status
+    await record_audit(db, "complaint_assessment_requested", user.id, request, str(complaint.id))
+    await db.commit()
+    return {
+        "id": str(assessment.id),
+        "status": assessment.status,
+        "completeness_score": assessment.completeness_score,
+        "missing_information": assessment_data.missing_information,
+        "missing_documents": assessment_data.missing_documents,
+        "unclear_statements": assessment_data.unclear_statements,
+        "clarification_questions": assessment_data.clarification_questions,
+        "explanation": assessment.explanation,
+        "confidence": assessment.confidence,
+        "provider": assessment.provider,
+    }
 
 
 @router.get("/complaints/{complaint_id}")

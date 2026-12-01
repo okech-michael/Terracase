@@ -64,6 +64,17 @@ class AssessmentResponse(BaseModel):
     created_at: datetime
 
 
+class ComplaintDraftAssessment(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=10000)
+    category: str | None = Field(default=None, max_length=100)
+    advocate_name: str | None = Field(default=None, max_length=255)
+    incident_date: datetime | None = None
+    amount_involved: str | None = Field(default=None, max_length=100)
+    matter_reference: str | None = Field(default=None, max_length=255)
+    other_parties: str | None = Field(default=None, max_length=2000)
+
+
 class InformationRequestCreate(BaseModel):
     message: str = Field(min_length=10, max_length=5000)
     required_items: list[str] = Field(default_factory=list, max_length=30)

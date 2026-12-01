@@ -24,10 +24,15 @@ services:
     build:
       context: ./apps/api
     environment:
+      APP_ENV: development
+      DEMO_AUTH_ENABLED: ${DEMO_AUTH_ENABLED:-true}
       DATABASE_URL: postgresql+asyncpg://terracase:terracase@postgres:5432/terracase
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET_KEY: change-this-in-production
       APP_CORS_ORIGINS: http://localhost:3000
+      AI_PROVIDER: ${AI_PROVIDER:-none}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
     ports:
       - "8000:8000"
     depends_on:

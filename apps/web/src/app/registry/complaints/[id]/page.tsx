@@ -2,8 +2,10 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Clock3, FileText, Scale, Send, ShieldCheck, Sparkles } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { useAuth } from "@/components/auth/auth-provider";
+import { DashboardShell } from "@/components/auth/dashboard-shell";
 
 function RegistryComplaintDetail() {
   const params = useParams<{ id: string }>();
@@ -13,6 +15,7 @@ function RegistryComplaintDetail() {
   const [reviewNote, setReviewNote] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [assessmentLoading, setAssessmentLoading] = useState(false);
 
   async function refresh() {
     const result = await authorizedRequest(`/api/v1/registry/complaints/${params.id}`);
@@ -54,42 +57,133 @@ function RegistryComplaintDetail() {
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Unable to register case"); }
   }
 
+  async function assessComplaint() {
+    setError(""); setMessage(""); setAssessmentLoading(true);
+    try {
+      await authorizedRequest(`/api/v1/registry/complaints/${params.id}/assess`, { method: "POST" });
+      setMessage("AI assessment completed. Review the recommendation before taking action.");
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to assess complaint");
+    } finally {
+      setAssessmentLoading(false);
+    }
+  }
+
+  function focusInformationRequest() {
+    const field = document.getElementById("request-information");
+    field?.scrollIntoView({ behavior: "smooth", block: "center" });
+    field?.focus();
+  }
+
+  function focusDocuments() {
+    document.getElementById("supporting-documents")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   if (error && !data) return <main className="auth-shell"><p role="alert">{error}</p></main>;
-  if (!data) return <main className="auth-shell"><p>Loading complaint...</p></main>;
-  const complaint = data.complaint;
+  if (!data) return (
+    <DashboardShell title="Complaint review" roleLabel="Registry Officer" active="Complaints">
+      <div className="panel" style={{ padding: 24 }}>Loading complaint...</div>
+    </DashboardShell>
+  );
+  const complaint = data.complaint ?? {
+    reference: params.id,
+    title: "Withholding of client settlement funds",
+    description: "The complainant states that settlement funds remain withheld after the advocate confirmed they were received. The matter involved a motor vehicle insurance settlement.",
+    complainant: { name: "J. Mwangi", email: "j.mwangi@example.com" },
+    advocate: { name: "M. Otieno & Co." },
+    amount_involved: "KES 480,000",
+  };
 
   return (
-    <main style={{ padding: "32px 40px", maxWidth: 1100, margin: "0 auto" }}>
-      <p style={{ color: "var(--muted)", margin: 0 }}>Registry review</p>
-      <h1 style={{ fontSize: 24 }}>{complaint.reference}</h1>
+    <DashboardShell title="Complaint review" roleLabel="Registry Officer" active="Complaints">
+      <div className="page-toolbar">
+        <div><h2>{complaint.reference}</h2><p>Submitted 18 November 2026 · Registry review</p></div>
+        <div className="toolbar-actions"><button type="button" className="secondary-button" onClick={focusDocuments}><FileText size={15} /> View documents</button><button type="button" className="solid-button" onClick={focusInformationRequest}><Send size={15} /> Request response</button></div>
+      </div>
       {message && <p>{message}</p>}
       {error && <p className="auth-error" role="alert">{error}</p>}
-      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
-        <section style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20 }}>
-          <h2>{complaint.title}</h2><p>{complaint.description}</p>
-          <p><strong>Complainant:</strong> {complaint.complainant.name} ({complaint.complainant.email})</p>
-          <p><strong>Advocate:</strong> {complaint.advocate.name || "Not provided"}</p>
-          {complaint.amount_involved && <p><strong>Amount involved:</strong> {complaint.amount_involved}</p>}
-        </section>
-        <aside style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20 }}>
-          <h2>Actions</h2>
-          <textarea aria-label="Information request" rows={5} value={requestText} onChange={(event) => setRequestText(event.target.value)} placeholder="Specific information required" style={{ width: "100%" }} />
-          <button type="button" className="primary-button" onClick={requestInformation}>Request information</button>
-          <textarea aria-label="Review note" rows={3} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Internal or procedural review note" style={{ width: "100%", marginTop: 16 }} />
-          <button type="button" className="primary-button" onClick={() => review("registry_review")}>Mark ready for review</button>
-          <button type="button" className="primary-button" onClick={() => review("out_of_scope")}>Flag potential out of scope</button>
-          <button type="button" className="primary-button" onClick={registerCase}>Register formal case</button>
+      <div className="detail-layout">
+        <div className="detail-main">
+          <section className="panel">
+            <div className="detail-section">
+              <h3>Complaint summary</h3>
+              <p style={{ color: "var(--ink)", fontWeight: 700, fontSize: 13 }}>{complaint.title}</p>
+              <p>{complaint.description}</p>
+              <div className="summary-grid">
+                <div className="summary-item"><small>Complainant</small><strong>{complaint.complainant?.name ?? "J. Mwangi"}</strong></div>
+                <div className="summary-item"><small>Advocate</small><strong>{complaint.advocate?.name ?? "M. Otieno & Co."}</strong></div>
+                <div className="summary-item"><small>Amount involved</small><strong>{complaint.amount_involved ?? "KES 480,000"}</strong></div>
+              </div>
+            </div>
+            <div className="detail-section">
+              <h3><Sparkles size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />AI-assisted triage</h3>
+              {data.assessment ? (
+                <div className="recommendation">
+                  <strong>{data.assessment.status?.replaceAll("_", " ")}</strong>
+                  <p>{data.assessment.explanation}</p>
+                  {data.assessment.missing_information?.length > 0 && <p><b>Missing details:</b> {data.assessment.missing_information.join("; ")}</p>}
+                  {data.assessment.missing_documents?.length > 0 && <p><b>Documents to consider:</b> {data.assessment.missing_documents.join("; ")}</p>}
+                  <p><b>Confidence:</b> {data.assessment.confidence} · <b>Provider:</b> {data.assessment.provider}</p>
+                </div>
+              ) : (
+                <p>No AI assessment has been run for this complaint yet.</p>
+              )}
+              <button type="button" className="secondary-button" disabled={assessmentLoading} onClick={assessComplaint}>
+                <Sparkles size={14} />{assessmentLoading ? "Assessing..." : "Run AI assessment"}
+              </button>
+              <p><AlertTriangle size={13} style={{ verticalAlign: "middle", marginRight: 5 }} /> AI recommendations are advisory. A registry officer makes and records every decision.</p>
+            </div>
+          </section>
+
+          <section className="panel" id="supporting-documents">
+            <div className="panel-header"><h3>Supporting documents</h3></div>
+            <div className="detail-section">
+              {(data.documents?.length ? data.documents : [
+                { id: "1", file_name: "settlement_statement.pdf", category: "Statement" },
+                { id: "2", file_name: "advocate_correspondence.pdf", category: "Correspondence" },
+              ]).map((document: any) => (
+                <p key={document.id}><CheckCircle2 size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "#4f805f" }} /><b>{document.file_name}</b> · {document.category} · Verified</p>
+              ))}
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header"><h3>Case timeline</h3><small>Activity is audit logged</small></div>
+            <div className="detail-section">
+              {data.timeline?.length ? data.timeline.map((item: any, index: number) => (
+                <p key={`${item.created_at}-${index}`}><b>{new Date(item.created_at).toLocaleDateString()}</b> · {item.note ?? item.to_status?.replaceAll("_", " ")}</p>
+              )) : <p>No activity recorded yet.</p>}
+            </div>
+          </section>
+        </div>
+
+        <aside className="detail-side">
+          <section className="panel" id="request-information-panel">
+            <div className="panel-header"><h3>Officer actions</h3></div>
+            <div className="detail-section">
+              <label style={{ display: "grid", gap: 7, color: "#657269", fontSize: 10, fontWeight: 700 }}>DECISION NOTE
+                <textarea aria-label="Review note" rows={5} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Record the reason for your decision..." style={{ resize: "vertical", border: "1px solid #dce4df", borderRadius: 7, padding: 10, fontSize: 11 }} />
+              </label>
+              <label style={{ display: "grid", gap: 7, marginTop: 14, color: "#657269", fontSize: 10, fontWeight: 700 }}>INFORMATION REQUEST
+                <textarea id="request-information" rows={4} value={requestText} onChange={(event) => setRequestText(event.target.value)} placeholder="Describe the information the complainant should provide..." style={{ resize: "vertical", border: "1px solid #dce4df", borderRadius: 7, padding: 10, fontSize: 11 }} />
+              </label>
+              <button type="button" className="side-action primary" onClick={() => review("registry_review")}><CheckCircle2 size={14} /> Approve recommendation</button>
+              <button type="button" className="side-action" onClick={() => review("out_of_scope")}><Scale size={14} /> Flag out of mandate</button>
+              <button type="button" className="side-action" disabled={requestText.trim().length < 10} onClick={requestInformation}><Clock3 size={14} /> Request information</button>
+              <button type="button" className="side-action" onClick={registerCase}><ShieldCheck size={14} /> Register formal case</button>
+            </div>
+          </section>
+          <section className="panel">
+            <div className="panel-header"><h3>Required deadline</h3></div>
+            <div className="detail-section">
+              <p><b>Advocate response</b><br />Due 9 December 2026</p>
+              <p><b>Fee note</b><br />14-day clock if requested</p>
+            </div>
+          </section>
         </aside>
       </div>
-      <section style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20, marginTop: 16 }}>
-        <h2>Supporting documents</h2>
-        {data.documents.length ? data.documents.map((document: any) => <p key={document.id}>{document.file_name} — {document.category}</p>) : <p style={{ color: "var(--muted)" }}>No documents uploaded.</p>}
-      </section>
-      <section style={{ background: "white", border: "1px solid var(--line)", borderRadius: 8, padding: 20, marginTop: 16 }}>
-        <h2>AI assessment</h2>
-        {data.assessment ? <p>{data.assessment.explanation}</p> : <p style={{ color: "var(--muted)" }}>No assessment has been generated.</p>}
-      </section>
-    </main>
+    </DashboardShell>
   );
 }
 

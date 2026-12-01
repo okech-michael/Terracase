@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
+import { Sparkles } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { useAuth } from "@/components/auth/auth-provider";
 
@@ -10,13 +11,43 @@ function NewComplaintForm() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
+  const [aiAssessment, setAiAssessment] = useState<any>(null);
+  const [aiLoading, setAiLoading] = useState(false);
   const [form, setForm] = useState({
     title: "", category: "", description: "", advocate_name: "", advocate_law_firm: "",
     advocate_reference: "", advocate_contact: "", complainant_phone: "", complainant_address: "",
     preferred_communication: "email", incident_date: "", amount_involved: "", matter_reference: "",
     other_parties: "", declaration_accepted: false, privacy_accepted: false,
   });
-  const set = (key: string, value: string | boolean) => setForm((current) => ({ ...current, [key]: value }));
+  const set = (key: string, value: string | boolean) => {
+    setAiAssessment(null);
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  async function reviewDraft() {
+    setAiLoading(true);
+    setError("");
+    try {
+      const result = await authorizedRequest("/api/v1/complaints/assess-draft", {
+        method: "POST",
+        body: JSON.stringify({
+          title: form.title,
+          category: form.category,
+          description: form.description,
+          advocate_name: form.advocate_name,
+          incident_date: form.incident_date ? new Date(form.incident_date).toISOString() : null,
+          amount_involved: form.amount_involved,
+          matter_reference: form.matter_reference,
+          other_parties: form.other_parties,
+        }),
+      });
+      setAiAssessment(result);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to review complaint draft");
+    } finally {
+      setAiLoading(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -58,6 +89,23 @@ function NewComplaintForm() {
           <div className="field"><label htmlFor="amount">Amount involved, if applicable</label><input id="amount" value={form.amount_involved} onChange={(event) => set("amount_involved", event.target.value)} /></div>
           <div className="field"><label htmlFor="matter">Case or transaction reference</label><input id="matter" value={form.matter_reference} onChange={(event) => set("matter_reference", event.target.value)} /></div>
           <div className="field"><label htmlFor="other">Other parties involved</label><input id="other" value={form.other_parties} onChange={(event) => set("other_parties", event.target.value)} /></div>
+          <section className="recommendation" aria-live="polite" style={{ marginTop: 18 }}>
+            <strong><Sparkles size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />AI completeness check</strong>
+            <p>Review the draft for missing details and unclear statements before submission. AI suggestions are advisory; you remain in control.</p>
+            <p><small>The complaint details entered here are sent to the configured AI provider for review. Avoid adding unnecessary sensitive information.</small></p>
+            <button type="button" className="secondary-button" disabled={aiLoading} onClick={reviewDraft}>
+              <Sparkles size={14} />{aiLoading ? "Reviewing draft..." : "Review with AI"}
+            </button>
+            {aiAssessment && (
+              <div role="status" style={{ marginTop: 12 }}>
+                <strong>{aiAssessment.status?.replaceAll("_", " ")}</strong>
+                <p>{aiAssessment.explanation}</p>
+                {aiAssessment.missing_information?.length > 0 && <p><b>Details to add:</b> {aiAssessment.missing_information.join("; ")}</p>}
+                {aiAssessment.unclear_statements?.length > 0 && <p><b>Could be clearer:</b> {aiAssessment.unclear_statements.join("; ")}</p>}
+                <small>Provider: {aiAssessment.provider}. This check does not submit your complaint.</small>
+              </div>
+            )}
+          </section>
         </section>}
         {step === 4 && <section><h2>Supporting documents</h2><p>Supporting documents can be uploaded after submission from the complaint detail page.</p></section>}
         {step === 5 && <section>

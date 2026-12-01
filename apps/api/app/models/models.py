@@ -163,6 +163,26 @@ class AuditLog(Base, UUIDMixin, TimestampMixin):
     metadata_json: Mapped[str | None] = mapped_column(Text)
 
 
+class WorkflowRecord(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "workflow_records"
+    created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    workflow_type: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
+    case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cases.id"), index=True)
+    case_reference: Mapped[str | None] = mapped_column(String(50), index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    details: Mapped[str] = mapped_column(Text, nullable=False)
+    ai_draft: Mapped[str | None] = mapped_column(Text)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attachment_key: Mapped[str | None] = mapped_column(String(1024))
+    attachment_name: Mapped[str | None] = mapped_column(String(255))
+    attachment_content_type: Mapped[str | None] = mapped_column(String(127))
+    attachment_size: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30), default="pending_review", nullable=False)
+    review_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuthSession(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "auth_sessions"
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
