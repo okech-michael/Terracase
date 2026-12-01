@@ -54,7 +54,7 @@ function NewWorkflowForm() {
       setCaseReference("");
       return;
     }
-    authorizedRequest("/api/v1/workflows/cases")
+    authorizedRequest<AssignedCase[]>("/api/v1/workflows/cases")
       .then((result) => {
         setAssignedCases(result);
         setCaseReference((current) => current || result[0]?.reference || "");
@@ -106,7 +106,7 @@ function NewWorkflowForm() {
   }
 
   return (
-    <DashboardShell title="Create workflow draft" roleLabel={user?.role ?? "Staff"} active="Work queue">
+    <DashboardShell title="Create workflow draft" roleLabel={user?.role ?? "Staff"}>
       <div className="page-toolbar">
         <div><h2>ACC professional services</h2><p>Prepare a record for review. AI-generated text is advisory and never files or schedules anything on its own.</p></div>
         <Link href="/workflows" className="secondary-button">Back to work queue</Link>
@@ -170,7 +170,7 @@ function NewWorkflowForm() {
 
 export default function NewWorkflowPage() {
   return (
-    <ProtectedRoute>
+    <ProtectedRoute role={["admin", "registry_officer", "complainant", "huduma_staff", "investigator", "adr_officer", "advocate"]}>
       <Suspense fallback={<main className="workspace"><p>Loading workflow...</p></main>}>
         <NewWorkflowForm />
       </Suspense>

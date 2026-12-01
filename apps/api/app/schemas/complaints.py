@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from pydantic import BaseModel, Field
 
 
@@ -15,6 +16,8 @@ class ComplaintCreate(BaseModel):
     preferred_communication: str | None = Field(default=None, max_length=50)
     incident_date: datetime | None = None
     amount_involved: str | None = Field(default=None, max_length=100)
+    claimed_amount: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    claimed_currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
     matter_reference: str | None = Field(default=None, max_length=255)
     other_parties: str | None = Field(default=None, max_length=2000)
     declaration_accepted: bool
@@ -31,6 +34,8 @@ class ComplaintResponse(BaseModel):
     advocate_name: str | None
     incident_date: datetime | None
     amount_involved: str | None
+    claimed_amount: Decimal | None = None
+    claimed_currency: str = "KES"
     created_at: datetime
     updated_at: datetime
     case_reference: str | None = None

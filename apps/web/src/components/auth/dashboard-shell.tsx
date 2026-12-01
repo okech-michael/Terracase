@@ -1,256 +1,264 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
+  Archive,
   Bell,
   BriefcaseBusiness,
-  Files,
-  LayoutDashboard,
-  LogOut,
-  MessageSquareText,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  UserRound,
+  ChartNoAxesCombined,
+  ChevronDown,
+  ClipboardList,
+  FilePlus2,
+  FileText,
+  FolderKanban,
+  Gavel,
+  House,
+  Landmark,
+  Menu,
+  Settings,
+  Shield,
+  Users,
   X,
 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ApiError, type UserRole } from "@/lib/api";
 import { useAuth } from "./auth-provider";
 
-type NavLabel = "Overview" | "Complaints" | "Cases" | "Work queue";
+type NavItem = {
+  label: string;
+  href: string;
+  icon: typeof House;
+};
 
-const roleNavigation: Record<
-  string,
-  Array<{ label: NavLabel; href: string; icon: typeof LayoutDashboard }>
-> = {
-  admin: [
-    { label: "Overview", href: "/admin/dashboard", icon: LayoutDashboard },
-    { label: "Work queue", href: "/workflows", icon: Files },
-  ],
-  registry_officer: [
-    { label: "Overview", href: "/registry/dashboard", icon: LayoutDashboard },
-    { label: "Complaints", href: "/registry/complaints", icon: Files },
-    { label: "Cases", href: "/registry/cases", icon: BriefcaseBusiness },
-    { label: "Work queue", href: "/workflows", icon: Files },
-  ],
+const commonItems: NavItem[] = [
+  { label: "Work queue", href: "/workflows", icon: ClipboardList },
+  { label: "Notifications", href: "/notifications", icon: Bell },
+];
+
+const navigation: Record<UserRole, NavItem[]> = {
   complainant: [
-    { label: "Overview", href: "/complainant/dashboard", icon: LayoutDashboard },
-    { label: "Complaints", href: "/complainant/complaints", icon: Files },
-    { label: "Work queue", href: "/workflows", icon: Files },
-  ],
-  investigator: [
-    { label: "Cases", href: "/investigator/dashboard", icon: BriefcaseBusiness },
-    { label: "Work queue", href: "/workflows", icon: Files },
+    { label: "Overview", href: "/complainant/dashboard", icon: House },
+    { label: "My complaints", href: "/complainant/complaints", icon: FileText },
+    { label: "Submit complaint", href: "/complainant/complaints/new", icon: FilePlus2 },
+    ...commonItems,
   ],
   huduma_staff: [
-    { label: "Complaints", href: "/huduma/dashboard", icon: Files },
-    { label: "Work queue", href: "/workflows", icon: Files },
+    { label: "Overview", href: "/huduma/dashboard", icon: House },
+    { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+    ...commonItems,
+  ],
+  registry_officer: [
+    { label: "Overview", href: "/registry/dashboard", icon: House },
+    { label: "Complaint queue", href: "/registry/complaints", icon: ClipboardList },
+    { label: "Registered cases", href: "/registry/cases", icon: FolderKanban },
+    { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+    { label: "Finance", href: "/finance", icon: Landmark },
+    ...commonItems,
+  ],
+  investigator: [
+    { label: "Overview", href: "/investigator/dashboard", icon: House },
+    { label: "Assigned cases", href: "/investigator/cases", icon: BriefcaseBusiness },
+    ...commonItems,
   ],
   adr_officer: [
-    { label: "Cases", href: "/adr/dashboard", icon: BriefcaseBusiness },
-    { label: "Work queue", href: "/workflows", icon: Files },
+    { label: "Overview", href: "/adr/dashboard", icon: House },
+    { label: "ADR referrals", href: "/adr/referrals", icon: Gavel },
+    { label: "Finance", href: "/finance", icon: Landmark },
+    ...commonItems,
+  ],
+  admin: [
+    { label: "Overview", href: "/admin/dashboard", icon: House },
+    { label: "User management", href: "/admin/users", icon: Users },
+    { label: "Complaint categories", href: "/admin/categories", icon: Archive },
+    { label: "Audit log", href: "/admin/audit-logs", icon: Shield },
+    { label: "Background jobs", href: "/admin/jobs", icon: Activity },
+    { label: "System status", href: "/admin/system", icon: Settings },
+    { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+    { label: "Finance", href: "/finance", icon: Landmark },
+    ...commonItems,
   ],
   advocate: [
-    { label: "Complaints", href: "/advocate/dashboard", icon: Files },
-    { label: "Work queue", href: "/workflows", icon: Files },
+    { label: "Overview", href: "/advocate/dashboard", icon: House },
+    { label: "Authorised cases", href: "/advocate/cases", icon: BriefcaseBusiness },
+    ...commonItems,
   ],
 };
 
-const lawlyPrompts: Record<string, string> = {
-  admin: "Help me check whether this proposed account or access action follows fair, transparent and accountable administration.",
-  registry_officer: "Draft the registration information needed to open a complaint file. Identify missing facts and paraphrase the relevant constitutional principles with article references.",
-  complainant: "Explain the constitutional principles relevant to fair handling of a complaint and what information I should keep.",
-  investigator: "Help me prepare a fair, neutral investigation checklist and explain the relevant constitutional principles.",
-  huduma_staff: "Help me prepare a clear, accessible complaint intake checklist and identify missing information.",
-  adr_officer: "Suggest a fair mediation preparation checklist and explain the constitutional principles relevant to alternative dispute resolution.",
-  advocate: "Help me structure a clear response checklist and explain the constitutional principles relevant to fair process.",
+const roleLabels: Record<UserRole, string> = {
+  complainant: "Complainant portal",
+  huduma_staff: "Huduma staff",
+  registry_officer: "Registry workspace",
+  investigator: "Investigation workspace",
+  adr_officer: "ADR workspace",
+  admin: "Administration",
+  advocate: "Advocate portal",
 };
-
-function LawlyAssistant({
-  role,
-  authorizedRequest,
-}: {
-  role: string;
-  authorizedRequest: (path: string, options?: RequestInit) => Promise<any>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<any>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  async function ask(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    setAnswer(null);
-    setLoading(true);
-    try {
-      const result = await authorizedRequest("/api/v1/ai/lawly", {
-        method: "POST",
-        body: JSON.stringify({ question }),
-      });
-      setAnswer(result);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Lawly could not answer this request");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="lawly-assistant">
-      {open && (
-        <section className="lawly-panel" aria-label="Lawly constitutional assistant">
-          <header className="lawly-header">
-            <div><Sparkles size={16} /><strong>Lawly</strong><small>Constitution-enabled assistant</small></div>
-            <button type="button" aria-label="Close Lawly" onClick={() => setOpen(false)}><X size={17} /></button>
-          </header>
-          <div className="lawly-content">
-            <p>Ask for a constitutional paraphrase or a role-specific workflow draft. Lawly provides guidance only; a person reviews and takes every action.</p>
-            <button
-              type="button"
-              className="lawly-suggestion"
-              onClick={() => setQuestion(lawlyPrompts[role] ?? lawlyPrompts.complainant)}
-            >
-              Use a suggested task
-            </button>
-            <form onSubmit={ask}>
-              <label htmlFor="lawly-question">What do you need help with?</label>
-              <textarea
-                id="lawly-question"
-                rows={4}
-                maxLength={4000}
-                value={question}
-                onChange={(event) => setQuestion(event.target.value)}
-                placeholder="Ask Lawly to explain a constitutional principle or help draft a workflow checklist..."
-                required
-              />
-              <small>Do not include unnecessary personal or confidential case details.</small>
-              <button className="solid-button" type="submit" disabled={loading || question.trim().length < 8}>
-                <Sparkles size={14} />{loading ? "Lawly is working..." : "Ask Lawly"}
-              </button>
-            </form>
-            {error && <p className="auth-error" role="alert">{error}</p>}
-            {answer && (
-              <div className="lawly-answer" aria-live="polite">
-                <strong>Lawly's guidance</strong>
-                <p>{answer.answer}</p>
-                {answer.draft && <div><strong>Draft for your review</strong><p>{answer.draft}</p></div>}
-                {answer.citations?.length > 0 && (
-                  <div className="lawly-citations">
-                    <strong>Constitution references</strong>
-                    {answer.citations.map((citation: { article: string; title: string; source_url: string }) => (
-                      <a key={citation.article} href={citation.source_url} target="_blank" rel="noreferrer">
-                        Article {citation.article}: {citation.title}
-                      </a>
-                    ))}
-                  </div>
-                )}
-                <small>Paraphrase for assistance, not legal advice or a decision.</small>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-      <button type="button" className="lawly-launcher" onClick={() => setOpen((current) => !current)}>
-        <MessageSquareText size={17} />Ask Lawly
-      </button>
-    </div>
-  );
-}
 
 export function DashboardShell({
   title,
   roleLabel,
   children,
-  active = "Overview",
 }: {
   title: string;
-  roleLabel: string;
+  roleLabel?: string;
   children: React.ReactNode;
-  active?: NavLabel;
 }) {
   const { user, logout, authorizedRequest } = useAuth();
   const router = useRouter();
-  const [search, setSearch] = useState("");
+  const pathname = usePathname();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const role = user?.role ?? "complainant";
+  const items = navigation[role];
+  const label = roleLabel ?? roleLabels[role];
+
+  useEffect(() => {
+    let active = true;
+    authorizedRequest<Array<{ id: string }>>("/api/v1/notifications?unread_only=true")
+      .then((items) => {
+        if (active) setUnreadCount(items.length);
+      })
+      .catch(() => {
+        if (active) setUnreadCount(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authorizedRequest]);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
 
   async function signOut() {
-    await logout();
-    router.replace("/login");
+    setLogoutError("");
+    try {
+      await logout();
+      router.replace("/login");
+    } catch (caught) {
+      setLogoutError(
+        caught instanceof ApiError
+          ? `You were signed out locally, but the server could not revoke the session: ${caught.message}`
+          : "You were signed out locally, but the server could not confirm session revocation.",
+      );
+    }
   }
-
-  function submitSearch(event: FormEvent) {
-    event.preventDefault();
-    const query = search.trim();
-    if (query) router.push(`/workflows?q=${encodeURIComponent(query)}`);
-  }
-
-  const nav = roleNavigation[user?.role ?? ""] ?? [];
 
   return (
-    <main className="workspace">
-      <aside className="workspace-sidebar">
-        <div className="workspace-brand">
-          <span className="brand-mark"><ShieldCheck size={20} /></span>
-          <div>
+    <div className="workspace">
+      {menuOpen && (
+        <button
+          className="workspace-backdrop"
+          aria-label="Close navigation"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+      <aside className={`workspace-sidebar${menuOpen ? " is-open" : ""}`}>
+        <Link className="brand-lockup" href={items[0].href} aria-label="TerraCase home">
+          <span className="brand-mark" aria-hidden="true">T</span>
+          <span>
             <strong>TerraCase</strong>
-            <small>ACC Case System</small>
-          </div>
-        </div>
-
-        <nav className="workspace-nav" aria-label="Main navigation">
-          {nav.map((item) => {
-            const Icon = item.icon;
+            <small>Advocates Complaints Commission</small>
+          </span>
+        </Link>
+        <div className="workspace-nav-label">{label}</div>
+        <nav className="workspace-nav" aria-label="Workspace navigation">
+          {items.map(({ href, label: itemLabel, icon: Icon }) => {
+            const active = pathname === href || (href !== items[0].href && pathname.startsWith(`${href}/`));
             return (
-              <button
-                type="button"
-                className={active === item.label ? "nav-item active" : "nav-item"}
-                key={item.label}
-                onClick={() => router.push(item.href)}
+              <Link
+                className={`workspace-nav-link${active ? " is-active" : ""}`}
+                href={href}
+                key={href}
+                aria-current={active ? "page" : undefined}
               >
-                <Icon size={18} />
-                <span>{item.label}</span>
-              </button>
+                <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+                <span>{itemLabel}</span>
+                {href === "/notifications" && unreadCount !== null && unreadCount > 0 && (
+                  <span className="nav-count" aria-label={`${unreadCount} unread`}>
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </Link>
             );
           })}
         </nav>
-
-        <div className="sidebar-footer">
-          <button type="button" className="nav-item" onClick={signOut}><LogOut size={18} /><span>Sign out</span></button>
+        <div className="sidebar-foot">
+          <span className="institution-seal" aria-hidden="true"><Shield size={16} /></span>
+          <span><strong>Confidential workspace</strong><small>Access is role restricted</small></span>
         </div>
       </aside>
 
-      <section className="workspace-content">
-        <header className="workspace-header">
-          <div>
-            <p className="workspace-eyebrow">{roleLabel}</p>
-            <h1>{title}</h1>
+      <div className="workspace-frame">
+        <header className="workspace-topbar">
+          <button
+            type="button"
+            className="icon-button mobile-menu-button"
+            aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+          <div className="topbar-context">
+            <span className="topbar-overline">TerraCase</span>
+            <span className="topbar-divider">/</span>
+            <span>{label}</span>
           </div>
-          <div className="header-actions">
-            <form className="workspace-search" onSubmit={submitSearch}>
-              <Search size={17} />
-              <input aria-label="Search work items" placeholder="Search work items" value={search} onChange={(event) => setSearch(event.target.value)} />
-              <kbd>⌘ K</kbd>
-            </form>
-            <button type="button" className="icon-button" aria-label="Open work queue" onClick={() => router.push("/workflows")}><Bell size={18} /></button>
-            <button type="button" className="profile-button" aria-label="Open profile" aria-expanded={profileOpen} onClick={() => setProfileOpen((open) => !open)}>
-              <span className="avatar"><UserRound size={17} /></span>
-              <span className="profile-copy"><strong>{user?.name ?? "TerraCase User"}</strong><small>{roleLabel}</small></span>
-            </button>
-            {profileOpen && (
-              <div className="profile-popover" role="status">
-                <strong>{user?.name ?? "TerraCase User"}</strong>
-                <span>{user?.email ?? "No email available"}</span>
-                <span>{roleLabel}</span>
-                <button type="button" onClick={signOut}>Sign out</button>
-              </div>
-            )}
+          <div className="topbar-actions">
+            <Link
+              className="icon-button notification-button"
+              href="/notifications"
+              aria-label={unreadCount === null ? "Notifications (count unavailable)" : `Notifications, ${unreadCount} unread`}
+              title={unreadCount === null ? "Unread count unavailable" : `${unreadCount} unread`}
+            >
+              <Bell size={19} strokeWidth={1.8} />
+              {unreadCount !== null && unreadCount > 0 && <span className="notification-dot" />}
+            </Link>
+            <div className="profile-wrap">
+              <button
+                className="profile-button"
+                type="button"
+                aria-expanded={profileOpen}
+                onClick={() => setProfileOpen((open) => !open)}
+              >
+                <span className="profile-avatar" aria-hidden="true">
+                  {(user?.name ?? "U").split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}
+                </span>
+                <span className="profile-copy">
+                  <strong>{user?.name ?? "Account"}</strong>
+                  <small>{user?.email}</small>
+                </span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+              {profileOpen && (
+                <div className="profile-menu" role="menu">
+                  <div className="profile-menu-user">
+                    <strong>{user?.name}</strong>
+                    <span>{user?.email}</span>
+                  </div>
+                  <button type="button" role="menuitem" onClick={signOut}>Sign out</button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
-        <div className="workspace-body">{children}</div>
-      </section>
-      <LawlyAssistant role={user?.role ?? ""} authorizedRequest={authorizedRequest} />
-    </main>
+
+        <main className="workspace-content">
+          <div className="page-titlebar">
+            <div>
+              <p className="eyebrow">{label}</p>
+              <h1>{title}</h1>
+            </div>
+          </div>
+          {logoutError && <p className="alert alert-error" role="alert">{logoutError}</p>}
+          {children}
+        </main>
+      </div>
+    </div>
   );
 }

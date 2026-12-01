@@ -1,15 +1,22 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-
-export type UserProfile = {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-  is_active: boolean;
-  created_at: string;
-};
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  apiDownload,
+  apiRequest,
+  ApiError,
+  type ApiFile,
+  type AuthResponse,
+  type UserProfile,
+} from "@/lib/api";
 
 export type DemoRole =
   | "complainant"
@@ -23,110 +30,178 @@ type AuthContextValue = {
   user: UserProfile | null;
   accessToken: string | null;
   loading: boolean;
+  sessionIssue: string | null;
   login: (email: string, password: string) => Promise<UserProfile>;
   demoLogin: (role: DemoRole) => Promise<UserProfile>;
   register: (name: string, email: string, password: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
-  authorizedRequest: (path: string, options?: RequestInit) => Promise<any>;
+  authorizedRequest: <T>(path: string, options?: RequestInit) => Promise<T>;
+  authorizedDownload: (path: string) => Promise<ApiFile>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
-
-async function apiRequest(path: string, options: RequestInit = {}) {
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...options.headers },
-  });
-  if (!response.ok) {
-    let detail = `Request failed (HTTP ${response.status})`;
-    const responseText = await response.text();
-    try {
-      const body: unknown = JSON.parse(responseText);
-      if (typeof body === "object" && body !== null && "detail" in body && typeof body.detail === "string") {
-        detail = body.detail;
-      } else if (responseText) {
-        detail = `${detail}: ${responseText.slice(0, 200)}`;
-      }
-    } catch {
-      if (responseText) detail = `${detail}: ${responseText.slice(0, 200)}`;
-    }
-    throw new Error(detail);
-  }
-  if (response.status === 204) return null;
-  return response.json();
-}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionIssue, setSessionIssue] = useState<string | null>(null);
+  const refreshFlight = useRef<Promise<AuthResponse> | null>(null);
 
-  useEffect(() => {
-    apiRequest("/api/v1/auth/refresh", { method: "POST" })
-      .then((result) => {
-        setAccessToken(result.access_token);
-        setUser(result.user);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+  const refreshSession = useCallback(async () => {
+    if (!refreshFlight.current) {
+      refreshFlight.current = apiRequest<AuthResponse>(
+        "/api/v1/auth/refresh",
+        { method: "POST" },
+      ).finally(() => {
+        refreshFlight.current = null;
+      });
+    }
+
+    const result = await refreshFlight.current;
+    setAccessToken(result.access_token);
+    setUser(result.user);
+    setSessionIssue(null);
+    return result;
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const result = await apiRequest("/api/v1/auth/login", {
+  useEffect(() => {
+    let active = true;
+    void refreshSession()
+      .catch((caught: unknown) => {
+        if (caught instanceof ApiError && caught.status === 401) return;
+        if (active) {
+          setSessionIssue(
+            caught instanceof Error
+              ? caught.message
+              : "The session could not be checked. Try again.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshSession]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const result = await apiRequest<AuthResponse>("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
     setAccessToken(result.access_token);
     setUser(result.user);
-    return result.user as UserProfile;
-  };
+    setSessionIssue(null);
+    return result.user;
+  }, []);
 
-  const demoLogin = async (role: DemoRole) => {
-    const result = await apiRequest("/api/v1/auth/demo", {
+  const demoLogin = useCallback(async (role: DemoRole) => {
+    const result = await apiRequest<AuthResponse>("/api/v1/auth/demo", {
       method: "POST",
       body: JSON.stringify({ role }),
     });
     setAccessToken(result.access_token);
     setUser(result.user);
-    return result.user as UserProfile;
-  };
+    setSessionIssue(null);
+    return result.user;
+  }, []);
 
-  const register = async (name: string, email: string, password: string) => {
-    const result = await apiRequest("/api/v1/auth/register", {
+  const register = useCallback(async (name: string, email: string, password: string) => {
+    const result = await apiRequest<AuthResponse>("/api/v1/auth/register", {
       method: "POST",
       body: JSON.stringify({ name, email, password }),
     });
     setAccessToken(result.access_token);
     setUser(result.user);
-    return result.user as UserProfile;
-  };
+    setSessionIssue(null);
+    return result.user;
+  }, []);
 
-  const logout = async () => {
-    if (accessToken) {
-      await apiRequest("/api/v1/auth/logout", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }).catch(() => {});
+  const logout = useCallback(async () => {
+    try {
+      if (accessToken) {
+        await apiRequest<void>(
+          "/api/v1/auth/logout",
+          { method: "POST" },
+          accessToken,
+        );
+      }
+    } finally {
+      setAccessToken(null);
+      setUser(null);
     }
-    setAccessToken(null);
-    setUser(null);
-  };
-
-  const authorizedRequest = useCallback(async (path: string, options: RequestInit = {}) => {
-    if (!accessToken) throw new Error("Authentication required");
-    return apiRequest(path, {
-      ...options,
-      headers: { Authorization: `Bearer ${accessToken}`, ...options.headers },
-    });
   }, [accessToken]);
 
-  return (
-    <AuthContext.Provider value={{ user, accessToken, loading, login, demoLogin, register, logout, authorizedRequest }}>
-      {children}
-    </AuthContext.Provider>
+  const authorizedRequest = useCallback(
+    async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
+      if (!accessToken) throw new ApiError("Sign in to continue.", 401);
+      try {
+        return await apiRequest<T>(path, options, accessToken);
+      } catch (caught) {
+        if (!(caught instanceof ApiError) || caught.status !== 401) throw caught;
+        try {
+          const refreshed = await refreshSession();
+          return await apiRequest<T>(path, options, refreshed.access_token);
+        } catch (refreshError) {
+          setAccessToken(null);
+          setUser(null);
+          throw refreshError;
+        }
+      }
+    },
+    [accessToken, refreshSession],
   );
+
+  const authorizedDownload = useCallback(
+    async (path: string): Promise<ApiFile> => {
+      if (!accessToken) throw new ApiError("Sign in to continue.", 401);
+      try {
+        return await apiDownload(path, accessToken);
+      } catch (caught) {
+        if (!(caught instanceof ApiError) || caught.status !== 401) throw caught;
+        try {
+          const refreshed = await refreshSession();
+          return await apiDownload(path, refreshed.access_token);
+        } catch (refreshError) {
+          setAccessToken(null);
+          setUser(null);
+          throw refreshError;
+        }
+      }
+    },
+    [accessToken, refreshSession],
+  );
+
+  const value = useMemo(
+    () => ({
+      user,
+      accessToken,
+      loading,
+      sessionIssue,
+      login,
+      demoLogin,
+      register,
+      logout,
+      authorizedRequest,
+      authorizedDownload,
+    }),
+    [
+      user,
+      accessToken,
+      loading,
+      sessionIssue,
+      login,
+      demoLogin,
+      register,
+      logout,
+      authorizedRequest,
+      authorizedDownload,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

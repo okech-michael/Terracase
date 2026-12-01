@@ -1,5 +1,7 @@
 import json
 from datetime import datetime, timezone
+from urllib.parse import quote
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
@@ -8,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.routes.auth import get_current_user, record_audit
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.base import RoleName
 from app.models.models import (
@@ -19,6 +22,7 @@ from app.models.models import (
     ComplaintInformationRequest,
     ComplaintResponse,
     ComplaintStatusHistory,
+    ComplaintCategory,
     Document,
     Notification,
     User,
@@ -37,10 +41,10 @@ from app.schemas.complaints import (
 from app.services.reference_service import generate_case_reference, generate_complaint_reference
 from app.services.storage import LocalDocumentStorage
 from app.services.ai import get_assessment_provider
-from app.services.email import get_email_provider
 
 router = APIRouter(prefix="/complaints", tags=["Complaints"])
 storage = LocalDocumentStorage()
+settings = get_settings()
 ALLOWED_TYPES = {
     "application/pdf",
     "image/jpeg",
@@ -62,6 +66,8 @@ def complaint_response(complaint: Complaint) -> ComplaintListResponse:
         advocate_name=complaint.advocate_name,
         incident_date=complaint.incident_date,
         amount_involved=complaint.amount_involved,
+        claimed_amount=complaint.claimed_amount,
+        claimed_currency=complaint.claimed_currency,
         created_at=complaint.created_at,
         updated_at=complaint.updated_at,
         case_reference=complaint.case.reference if complaint.case else None,
@@ -101,6 +107,8 @@ async def create_complaint(
         preferred_communication=payload.preferred_communication,
         incident_date=payload.incident_date,
         amount_involved=payload.amount_involved.strip() if payload.amount_involved else None,
+        claimed_amount=payload.claimed_amount,
+        claimed_currency=payload.claimed_currency,
         matter_reference=payload.matter_reference.strip() if payload.matter_reference else None,
         other_parties=payload.other_parties.strip() if payload.other_parties else None,
         declaration_accepted=True,
@@ -153,7 +161,20 @@ async def assess_complaint_draft(
     return {"provider": provider.name, **assessment.model_dump()}
 
 
-async def get_owned_complaint(complaint_id: str, user: User, db: AsyncSession) -> Complaint:
+@router.get("/categories")
+async def list_complaint_categories(db: AsyncSession = Depends(get_db)):
+    categories = await db.scalars(
+        select(ComplaintCategory)
+        .where(ComplaintCategory.active.is_(True))
+        .order_by(ComplaintCategory.name)
+    )
+    return [
+        {"id": str(category.id), "name": category.name, "description": category.description}
+        for category in categories
+    ]
+
+
+async def get_owned_complaint(complaint_id: UUID, user: User, db: AsyncSession) -> Complaint:
     result = await db.execute(
         select(Complaint).options(
             selectinload(Complaint.case),
@@ -174,7 +195,7 @@ async def get_owned_complaint(complaint_id: str, user: User, db: AsyncSession) -
 
 @router.get("/{complaint_id}")
 async def get_complaint(
-    complaint_id: str,
+    complaint_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -196,6 +217,8 @@ async def get_complaint(
         preferred_communication=complaint.preferred_communication,
         incident_date=complaint.incident_date,
         amount_involved=complaint.amount_involved,
+        claimed_amount=complaint.claimed_amount,
+        claimed_currency=complaint.claimed_currency,
         matter_reference=complaint.matter_reference,
         other_parties=complaint.other_parties,
         created_at=complaint.created_at,
@@ -207,7 +230,7 @@ async def get_complaint(
 
 @router.post("/{complaint_id}/documents")
 async def upload_document(
-    complaint_id: str,
+    complaint_id: UUID,
     request: Request,
     document_type: str = "Other",
     file: UploadFile = File(...),
@@ -222,7 +245,7 @@ async def upload_document(
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Unsupported document type")
     if not document_type.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Document type is required")
-    _path, storage_key = storage.save(str(complaint.id), file.filename or "document", content)
+    _, storage_key = storage.save(str(complaint.id), file.filename or "document", content)
     document = Document(
         complaint_id=complaint.id,
         file_name=file.filename or "document",
@@ -234,15 +257,55 @@ async def upload_document(
         uploaded_by_id=user.id,
     )
     db.add(document)
+    await db.flush()
     await record_audit(db, "complaint_document_uploaded", user.id, request, str(complaint.id))
     await db.commit()
     return {"id": str(document.id), "file_name": document.file_name, "processing_status": document.processing_status}
 
 
+@router.post("/{complaint_id}/documents/{document_id}/extract")
+async def extract_document_text(
+    complaint_id: UUID,
+    document_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    document = await db.get(Document, document_id)
+    if not document or document.complaint_id != complaint.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    if document.content_type != "text/plain":
+        if settings.ocr_provider == "none":
+            detail = "OCR provider is not configured for this document type"
+        else:
+            detail = "Configured OCR provider has no registered adapter"
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
+    try:
+        content = storage.read(document.storage_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored document unavailable") from exc
+    try:
+        extracted_text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Text document is not valid UTF-8") from exc
+    document.extracted_text = extracted_text
+    document.extracted_at = datetime.now(timezone.utc)
+    document.extraction_status = "completed"
+    document.processing_status = "completed"
+    await record_audit(db, "document_text_extracted", user.id, request, str(document.id))
+    await db.commit()
+    return {
+        "document_id": str(document.id),
+        "extraction_status": document.extraction_status,
+        "character_count": len(extracted_text),
+    }
+
+
 @router.get("/{complaint_id}/documents/{document_id}")
 async def download_document(
-    complaint_id: str,
-    document_id: str,
+    complaint_id: UUID,
+    document_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -254,12 +317,16 @@ async def download_document(
         content = storage.read(document.storage_key)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored document unavailable") from exc
-    return Response(content=content, media_type=document.content_type, headers={"Content-Disposition": f"inline; filename=\"{document.file_name}\""})
+    return Response(
+        content=content,
+        media_type=document.content_type,
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(document.file_name, safe='')}"},
+    )
 
 
 @router.post("/{complaint_id}/responses")
 async def respond_to_information_request(
-    complaint_id: str,
+    complaint_id: UUID,
     payload: ComplaintResponseCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -302,7 +369,7 @@ async def respond_to_information_request(
 
 @router.post("/{complaint_id}/assess")
 async def assess_complaint(
-    complaint_id: str,
+    complaint_id: UUID,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -316,6 +383,8 @@ async def assess_complaint(
         "advocate_name": complaint.advocate_name,
         "incident_date": complaint.incident_date.isoformat() if complaint.incident_date else None,
         "amount_involved": complaint.amount_involved,
+        "claimed_amount": str(complaint.claimed_amount) if complaint.claimed_amount is not None else None,
+        "claimed_currency": complaint.claimed_currency,
         "document_count": len(complaint.documents),
     })
     assessment = ComplaintAssessment(
@@ -353,7 +422,7 @@ async def assess_complaint(
 
 @router.get("/{complaint_id}/assessment")
 async def get_assessment(
-    complaint_id: str,
+    complaint_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -380,7 +449,7 @@ async def get_assessment(
 
 @router.get("/{complaint_id}/timeline")
 async def complaint_timeline(
-    complaint_id: str,
+    complaint_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):

@@ -1,14 +1,14 @@
 """Add persistent records for professional ACC workflows.
 
 Revision ID: 20261201_0006
-Revises: 20261201_0005
+Revises: 1f35c8247942
 """
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 revision = "20261201_0006"
-down_revision = "20261201_0005"
+down_revision = "1f35c8247942"
 branch_labels = None
 depends_on = None
 

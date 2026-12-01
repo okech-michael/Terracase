@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     ai_api_key: str | None = None
     ai_model: str | None = None
     document_storage_root: str = "var/documents"
+    storage_provider: str = "local"
+    ocr_provider: str = "none"
+    tts_provider: str = "none"
+    payment_provider: str = "none"
     email_provider: str = "none"
 
     model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")

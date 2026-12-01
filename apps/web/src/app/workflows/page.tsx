@@ -88,7 +88,7 @@ function WorkQueueContent() {
   });
 
   return (
-    <DashboardShell title="Professional work queue" roleLabel={user?.role ?? "Staff"} active="Work queue">
+    <DashboardShell title="Professional work queue" roleLabel={user?.role ?? "Staff"}>
       <div className="page-toolbar">
         <div>
           <h2>ACC services and case actions</h2>
@@ -135,5 +135,9 @@ function WorkQueueContent() {
 }
 
 export default function WorkflowsPage() {
-  return <ProtectedRoute><WorkQueueContent /></ProtectedRoute>;
+  return (
+    <ProtectedRoute role={["admin", "registry_officer", "complainant", "huduma_staff", "investigator", "adr_officer", "advocate"]}>
+      <WorkQueueContent />
+    </ProtectedRoute>
+  );
 }
