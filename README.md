@@ -63,3 +63,29 @@ pytest -q
 The foundation includes the initial project structure, PostgreSQL/Redis configuration, SQLAlchemy models, an Alembic migration, health endpoints, role/JWT foundations, a professional frontend shell, and API integration utilities.
 
 Credential login, complaint workflows, document storage, notifications, and AI integrations are explicitly pending implementation. No sample institutional records are included.
+
+## Authentication
+
+Authentication endpoints:
+
+- `POST /api/v1/auth/register`
+- `POST /api/v1/auth/login`
+- `GET /api/v1/auth/me`
+- `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `POST /api/v1/auth/password/change`
+- `POST /api/v1/auth/password/forgot`
+- `POST /api/v1/auth/password/reset`
+- `GET /api/v1/auth/users`
+- `PATCH /api/v1/auth/users/{user_id}`
+
+Refresh sessions use HttpOnly, strict-SameSite cookies. Access tokens are short-lived bearer tokens. Refresh tokens are stored only as SHA-256 hashes and are rotated on use.
+
+Create the first administrator securely with:
+
+```powershell
+cd apps/api
+.\.venv\Scripts\python.exe -m app.scripts.bootstrap_admin
+```
+
+The command prompts for credentials and never accepts or writes a plaintext administrator password in source code or command arguments.

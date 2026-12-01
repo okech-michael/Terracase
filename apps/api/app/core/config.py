@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "change-me-before-production"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+    refresh_token_expire_days: int = 14
+    password_reset_expire_minutes: int = 30
+    auth_cookie_name: str = "terracase_refresh"
+    auth_cookie_secure: bool = False
     app_cors_origins: str = "http://localhost:3000"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

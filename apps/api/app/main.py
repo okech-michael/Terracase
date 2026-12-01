@@ -6,8 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.auth import router as auth_router
 from app.api.routes.health import router as health_router
 from app.core.config import get_settings
+from app.core.rate_limit import AuthenticationRateLimiter
+from fastapi import Request
 
 settings = get_settings()
+auth_rate_limiter = AuthenticationRateLimiter()
 
 
 @asynccontextmanager
@@ -29,5 +32,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def authentication_rate_limit(request: Request, call_next):
+    await auth_rate_limiter.check(request)
+    return await call_next(request)
 app.include_router(health_router, prefix=settings.api_v1_prefix)
 app.include_router(auth_router, prefix=settings.api_v1_prefix)

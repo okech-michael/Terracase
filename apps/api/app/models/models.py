@@ -29,7 +29,11 @@ class CaseStatus(str, enum.Enum):
 
 class Role(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "roles"
-    name: Mapped[RoleName] = mapped_column(Enum(RoleName, name="role_name"), unique=True, nullable=False)
+    name: Mapped[RoleName] = mapped_column(
+        Enum(RoleName, name="role_name", values_callable=lambda enum: [item.value for item in enum]),
+        unique=True,
+        nullable=False,
+    )
     description: Mapped[str | None] = mapped_column(String(255))
     users: Mapped[list["User"]] = relationship(back_populates="role")
 
@@ -77,7 +81,10 @@ class CaseAssignment(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "case_assignments"
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id"), index=True, nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
-    role_at_assignment: Mapped[RoleName] = mapped_column(Enum(RoleName, name="assignment_role"), nullable=False)
+    role_at_assignment: Mapped[RoleName] = mapped_column(
+        Enum(RoleName, name="assignment_role", values_callable=lambda enum: [item.value for item in enum]),
+        nullable=False,
+    )
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     case: Mapped[Case] = relationship(back_populates="assignments")
     user: Mapped[User] = relationship(back_populates="assignments")
@@ -123,3 +130,20 @@ class AuditLog(Base, UUIDMixin, TimestampMixin):
     resource_id: Mapped[str | None] = mapped_column(String(100))
     ip_address: Mapped[str | None] = mapped_column(String(45))
     metadata_json: Mapped[str | None] = mapped_column(Text)
+
+
+class AuthSession(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "auth_sessions"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replaced_by_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class PasswordResetToken(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "password_reset_tokens"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

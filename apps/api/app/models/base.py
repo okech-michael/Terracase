@@ -26,9 +26,9 @@ class UUIDMixin:
 
 class RoleName(str, enum.Enum):
     COMPLAINANT = "complainant"
-    HUDUMA_CENTRE_STAFF = "huduma_centre_staff"
+    HUDUMA_STAFF = "huduma_staff"
     REGISTRY_OFFICER = "registry_officer"
     INVESTIGATOR = "investigator"
     ADR_OFFICER = "adr_officer"
-    ADMINISTRATOR = "administrator"
+    ADMIN = "admin"
     ADVOCATE = "advocate"

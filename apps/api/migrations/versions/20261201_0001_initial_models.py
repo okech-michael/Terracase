@@ -14,7 +14,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    role_name = postgresql.ENUM("complainant", "huduma_centre_staff", "registry_officer", "investigator", "adr_officer", "administrator", "advocate", name="role_name", create_type=False)
+    role_name = postgresql.ENUM("complainant", "huduma_staff", "registry_officer", "investigator", "adr_officer", "admin", "advocate", name="role_name", create_type=False)
     role_name.create(op.get_bind(), checkfirst=True)
     op.create_table(
         "roles",
