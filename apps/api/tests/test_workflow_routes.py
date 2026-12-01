@@ -8,18 +8,23 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.api.routes.auth import get_current_user
+from app.api.routes import ai as ai_routes
 from app.api.routes import cases as case_routes
 from app.api.routes import complaints as complaint_routes
+from app.api.routes import registry as registry_routes
+from app.api.routes import workflows as workflows_routes
 from app.core.database import get_db
 from app.main import app
 from app.models.base import RoleName
 from app.models.models import (
+    AuditLog,
     Case,
     CaseAssignment,
     CaseAssignmentHistory,
     CaseStatus,
     Complaint,
     ComplaintCategory,
+    ComplaintAiTriage,
     ComplaintStatus,
     Document,
     FinancialObligation,
@@ -27,6 +32,8 @@ from app.models.models import (
     Role,
     User,
 )
+from app.schemas.lawly import LawlyTriageResult
+from app.services.lawly import LawlyGeneration
 from app.services.storage import LocalDocumentStorage
 
 
@@ -359,3 +366,127 @@ async def test_complaint_text_extraction_and_case_evidence_access(
     set_user(unassigned_investigator)
     denied = await client.get(f"/api/v1/cases/{case.id}/documents")
     assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_lawly_assistant_is_role_aware_and_audited(db_session, api_client, monkeypatch):
+    client, set_user = api_client
+    complainant = await make_user(db_session, RoleName.COMPLAINANT)
+    await db_session.commit()
+    set_user(complainant)
+
+    async def fake_ask(role, question, *, mode):
+        assert role == RoleName.COMPLAINANT
+        assert question == "How should I organise my complaint?"
+        assert mode == "intake_guidance"
+        return LawlyGeneration(answer="Organise the dates and supporting information."), []
+
+    monkeypatch.setattr(ai_routes, "ask_lawly", fake_ask)
+    response = await client.post(
+        "/api/v1/ai/lawly",
+        json={"question": "How should I organise my complaint?", "mode": "intake_guidance"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["answer"].startswith("Organise")
+    assert response.json()["human_review_required"] is True
+    audit = await db_session.scalar(
+        select(AuditLog).where(AuditLog.action == "lawly_assistance_requested")
+    )
+    assert audit is not None
+    assert audit.actor_id == complainant.id
+
+
+@pytest.mark.asyncio
+async def test_lawly_triage_stays_advisory_and_requires_registry_review(
+    db_session,
+    api_client,
+    monkeypatch,
+):
+    client, set_user = api_client
+    registry = await make_user(db_session, RoleName.REGISTRY_OFFICER)
+    case = await make_case(db_session)
+    complaint = await db_session.get(Complaint, case.complaint_id)
+    complainant = await db_session.get(User, complaint.complainant_id)
+    complaint.title = "Payment dispute"
+    complaint.description = "The complaint concerns an unpaid amount."
+    await db_session.commit()
+    set_user(registry)
+
+    async def fake_ask(role, question, *, mode):
+        assert role == RoleName.REGISTRY_OFFICER
+        assert complainant.email not in question
+        assert mode == "complaint_triage"
+        return LawlyGeneration(
+            answer="Officer review required.",
+            articles=["47"],
+            triage=LawlyTriageResult(
+                summary="Review the supplied account.",
+                facts_to_verify=["Relevant dates"],
+                missing_information=["Supporting documents"],
+                suggested_next_steps=["Request missing information"],
+            ),
+        ), [{"article": "47", "title": "Fair administrative action", "source_url": "https://example.test/47"}]
+
+    monkeypatch.setattr(registry_routes, "ask_lawly", fake_ask)
+    await db_session.refresh(complainant, attribute_names=["role"])
+    set_user(complainant)
+    denied = await client.post(f"/api/v1/registry/complaints/{complaint.id}/lawly-triage")
+    assert denied.status_code == 403
+    set_user(registry)
+    response = await client.post(f"/api/v1/registry/complaints/{complaint.id}/lawly-triage")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending_review"
+    assert response.json()["result"]["suggested_next_steps"] == ["Request missing information"]
+    await db_session.refresh(complaint)
+    assert complaint.status == ComplaintStatus.SUBMITTED
+    record = await db_session.get(ComplaintAiTriage, UUID(response.json()["id"]))
+    assert record is not None
+    assert record.reviewed_by_id is None
+    detail = await client.get(f"/api/v1/registry/complaints/{complaint.id}")
+    assert detail.status_code == 200
+    assert detail.json()["lawly_triage"]["id"] == response.json()["id"]
+
+    reviewed = await client.post(
+        f"/api/v1/registry/complaints/{complaint.id}/lawly-triage/{record.id}/review"
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["status"] == "reviewed"
+    assert reviewed.json()["reviewed_at"] is not None
+    duplicate_review = await client.post(
+        f"/api/v1/registry/complaints/{complaint.id}/lawly-triage/{record.id}/review"
+    )
+    assert duplicate_review.status_code == 409
+    await db_session.refresh(complaint)
+    assert complaint.status == ComplaintStatus.SUBMITTED
+
+
+@pytest.mark.asyncio
+async def test_workflow_can_save_an_edited_lawly_draft_without_regenerating(
+    db_session,
+    api_client,
+    monkeypatch,
+):
+    client, set_user = api_client
+    staff = await make_user(db_session, RoleName.HUDUMA_STAFF)
+    await db_session.commit()
+    set_user(staff)
+
+    async def unexpected_provider_call(*_args, **_kwargs):
+        pytest.fail("The edited draft should be saved without another provider call")
+
+    monkeypatch.setattr(workflows_routes, "ask_lawly", unexpected_provider_call)
+    response = await client.post(
+        "/api/v1/workflows",
+        json={
+            "workflow_type": "assisted_intake",
+            "title": "Edited intake checklist",
+            "details": "Initial notes supplied by the Huduma officer.",
+            "generate_ai": False,
+            "ai_draft": "Officer-edited draft for review.",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["ai_draft"] == "Officer-edited draft for review."

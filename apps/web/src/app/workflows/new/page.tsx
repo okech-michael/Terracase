@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { DashboardShell } from "@/components/auth/dashboard-shell";
 import { useAuth } from "@/components/auth/auth-provider";
+import type { LawlyCitation, LawlyResponse } from "@/lib/api";
 
 const workflowLabels: Record<string, string> = {
   hearing_brief: "Hearing briefing",
@@ -43,10 +44,16 @@ function NewWorkflowForm() {
   const [scheduledAt, setScheduledAt] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [assignedCases, setAssignedCases] = useState<AssignedCase[]>([]);
-  const [generateAi, setGenerateAi] = useState(true);
+  const [lawlyDraft, setLawlyDraft] = useState("");
+  const [lawlyDraftContext, setLawlyDraftContext] = useState("");
+  const [lawlyCitations, setLawlyCitations] = useState<LawlyCitation[]>([]);
+  const [draftError, setDraftError] = useState("");
+  const [drafting, setDrafting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const needsCase = ["hearing_brief", "evidence_import", "mediation", "advocate_response", "tribunal_follow_up"].includes(workflowType);
+  const workflowDraftContext = JSON.stringify({ workflowType, title, details });
+  const lawlyDraftIsStale = Boolean(lawlyDraft) && lawlyDraftContext !== workflowDraftContext;
 
   useEffect(() => {
     if (!needsCase) {
@@ -61,6 +68,38 @@ function NewWorkflowForm() {
       })
       .catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load assigned cases"));
   }, [needsCase, authorizedRequest]);
+
+  async function generateLawlyDraft() {
+    const prompt = [
+      `Prepare an editable ${workflowType.replaceAll("_", " ")} draft.`,
+      `Title: ${title}`,
+      `User-provided notes: ${details}`,
+    ].join("\n");
+    if (prompt.length > 10000) {
+      setDraftError("Reduce the notes to 10,000 characters or fewer before asking Lawly.");
+      return;
+    }
+
+    setDrafting(true);
+    setDraftError("");
+    try {
+      const response = await authorizedRequest<LawlyResponse>("/api/v1/ai/lawly", {
+        method: "POST",
+        body: JSON.stringify({ question: prompt, mode: "workflow_draft" }),
+      });
+      const draft = response.draft?.trim() || response.answer.trim();
+      if (draft.length > 8000) {
+        throw new Error("Lawly's response is too long to save as a workflow draft. Ask for a shorter version.");
+      }
+      setLawlyDraft(draft);
+      setLawlyDraftContext(workflowDraftContext);
+      setLawlyCitations(response.citations);
+    } catch (caught) {
+      setDraftError(caught instanceof Error ? caught.message : "Lawly could not prepare a draft.");
+    } finally {
+      setDrafting(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -93,7 +132,8 @@ function NewWorkflowForm() {
             case_reference: caseReference || null,
             details,
             scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
-            generate_ai: generateAi,
+            generate_ai: false,
+            ai_draft: lawlyDraft.trim() || null,
           }),
         });
       }
@@ -153,13 +193,44 @@ function NewWorkflowForm() {
             </label>
           )}
           {workflowType !== "evidence_import" && (
-            <label className="workflow-ai-toggle">
-              <input type="checkbox" checked={generateAi} onChange={(event) => setGenerateAi(event.target.checked)} />
-              Ask Lawly to prepare an editable draft for human review
-            </label>
+            <section className="workflow-ai-assist">
+              <button type="button" className="secondary-button" disabled={drafting || loading || !workflowType || details.trim().length < 10} onClick={generateLawlyDraft}>
+                {drafting ? "Lawly is drafting…" : lawlyDraft ? "Regenerate with Lawly" : "Draft with Lawly"}
+              </button>
+              <small>Lawly receives the title and notes; common identifiers are redacted where recognizable, but redaction is not guaranteed. Avoid confidential details. Review the draft; nothing is filed or approved automatically.</small>
+              {draftError && <p className="auth-error" role="alert">{draftError}</p>}
+              {lawlyDraft && (
+                <div className="field">
+                  <label htmlFor="lawly-workflow-draft">Editable Lawly draft</label>
+                  <textarea id="lawly-workflow-draft" rows={8} maxLength={8000} value={lawlyDraft} onChange={(event) => setLawlyDraft(event.target.value)} />
+                  {lawlyDraftIsStale && <small className="auth-error" role="alert">The workflow type, title, or notes changed after drafting. Regenerate or remove this draft before saving.</small>}
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      setLawlyDraft("");
+                      setLawlyDraftContext("");
+                      setLawlyCitations([]);
+                    }}
+                  >
+                    Remove Lawly draft
+                  </button>
+                  {lawlyCitations.length > 0 && (
+                    <small className="field-hint">
+                      References: {lawlyCitations.map((citation, index) => (
+                        <span key={citation.article}>
+                          {index > 0 ? "; " : ""}
+                          <a href={citation.source_url} target="_blank" rel="noreferrer">Article {citation.article}: {citation.title}</a>
+                        </span>
+                      ))}
+                    </small>
+                  )}
+                </div>
+              )}
+            </section>
           )}
           {error && <p className="auth-error" role="alert">{error}</p>}
-          <button type="submit" className="solid-button" disabled={loading || !workflowType || (needsCase && assignedCases.length === 0)}>
+          <button type="submit" className="solid-button" disabled={loading || !workflowType || (needsCase && assignedCases.length === 0) || lawlyDraftIsStale}>
             {loading ? "Saving..." : workflowType === "mediation" ? "Propose mediation" : "Save for review"}
           </button>
         </form>

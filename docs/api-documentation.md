@@ -93,11 +93,27 @@ Workflow types cover hearing briefs, evidence, mediation, advocate responses, as
 
 ## AI assistance
 
-- `POST /api/v1/ai/lawly` — role-aware constitutional paraphrasing and workflow drafting.
+- `POST /api/v1/ai/lawly` — authenticated, role-aware chat, complaint-intake guidance, and workflow drafting. Send `mode` as `chat`, `intake_guidance`, or `workflow_draft`; it defaults to `chat`.
+- `POST /api/v1/registry/complaints/{complaint_id}/lawly-triage` — registry/admin-only advisory checklist for facts to verify, missing information, and possible administrative next steps.
+- `POST /api/v1/registry/complaints/{complaint_id}/lawly-triage/{triage_id}/review` — record that an authorised registry user reviewed the checklist.
 
-Lawly requires an authenticated user and a configured AI provider. Responses
-include official constitutional source links and are advisory; users remain
-responsible for decisions and final submissions.
+Lawly requires an authenticated user and `AI_PROVIDER=openai` plus the API server's
+`AI_API_KEY`; `AI_MODEL` is optional and defaults to `gpt-4o-mini`. Never put the key
+in a browser variable or source control. The assistant uses a role-specific set of
+Constitution of Kenya article summaries and returns links to the source pages. It is
+not a general web search or an authoritative legal opinion.
+
+The application does not persist chat prompts or responses. Common email, Kenyan
+phone, labelled identity-number, labelled name, and labelled address patterns are
+redacted before Lawly provider requests, but this heuristic redaction is not
+guaranteed and must not be treated as anonymisation. Complaint triage sends only
+the title, category, and description (not complainant/contact fields or documents),
+stores the output with provider/model and prompt-version metadata, and remains
+pending until an officer marks it reviewed. That review marker does not change the
+complaint's status or disposition. AI output never determines mandate, liability,
+credibility, discipline, rejection, or an outcome; an authorised human makes all
+decisions. Do not send real confidential records to an external provider before
+privacy, cross-border transfer, and processor approvals are complete.
 
 The workflow taxonomy reflects the ACC's published [review and investigation](https://acc.go.ke/review-and-investigation-stage), [IHADR/ADR](https://acc.go.ke/alternative-dispute-resolution), [prosecution](https://acc.go.ke/prosecution-stage), and [mandate](https://acc.go.ke/mandate).
 

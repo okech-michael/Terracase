@@ -62,7 +62,11 @@ pytest -q
 
 The backend includes credential authentication and refresh-session rotation; complaint intake and registry review; local document storage and UTF-8 text extraction; case assignment, status history, investigation records, and tasks; ADR referrals and consent; financial obligations, idempotent transactions, and reconciliation; in-app notifications; reports; audit records; and administration endpoints.
 
-External AI, OCR, text-to-speech, email, payments, object storage, and background-job execution are not operational integrations. PDF/image OCR is unavailable; audio jobs are not executed by a worker. Provider settings alone do not indicate that an integration is ready. No sample institutional records are included.
+Lawly provides authenticated constitutional Q&A, complaint-intake guidance, editable workflow drafts, and registry-only advisory triage when an OpenAI provider and server-side API key are configured. Open it from the workspace sidebar or the Lawly card on each role dashboard. Administrators can check provider configuration in the Administration dashboard. Its prompts are not persisted; common contact and identity patterns are redacted before provider calls, but redaction is not guaranteed. Do not send confidential records to an external provider until the required privacy, transfer, and processor approvals are complete. Lawly never decides a complaint or files/approves drafts.
+
+OCR, text-to-speech, email, payments, object storage, and background-job execution are not operational integrations. PDF/image OCR is unavailable; audio jobs are not executed by a worker. Provider settings alone do not indicate that an integration is ready. No sample institutional records are included.
+
+To enable Lawly locally, set `AI_PROVIDER=openai` and `AI_API_KEY` in the API server's `.env`, then restart the API; keep the key server-side and never expose it through a `NEXT_PUBLIC_` variable. `AI_MODEL` is optional and defaults to `gpt-4o-mini`. Without this configuration, the Lawly page is still available but requests return a clear service-unavailable message.
 
 ## Authentication
 

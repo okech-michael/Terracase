@@ -25,6 +25,7 @@ class WorkflowCreate(BaseModel):
     case_reference: str | None = Field(default=None, max_length=50)
     scheduled_at: datetime | None = None
     generate_ai: bool = True
+    ai_draft: str | None = Field(default=None, max_length=8000)
 
 
 class WorkflowReview(BaseModel):

@@ -37,6 +37,21 @@ type RegistryTimelineItem = {
   created_at: string;
 };
 
+type RegistryLawlyTriage = {
+  id: string;
+  status: "pending_review" | "reviewed";
+  provider: string;
+  result: {
+    summary: string;
+    facts_to_verify: string[];
+    missing_information: string[];
+    suggested_next_steps: string[];
+  };
+  citations: Array<{ article: string; title: string; source_url: string }>;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
 type RegistryComplaint = {
   id: string;
   reference: string;
@@ -66,6 +81,7 @@ type RegistryComplaintDetail = {
     explanation: string;
     provider: string;
   } | null;
+  lawly_triage: RegistryLawlyTriage | null;
   information_requests: Array<{
     id: string;
     message: string;
@@ -199,6 +215,19 @@ export function RegistryComplaintDetailPage() {
     });
   }
 
+  async function runLawlyTriage() {
+    const done = await submitAction(`/api/v1/registry/complaints/${params.id}/lawly-triage`, "POST");
+    if (done) setActionMessage("Lawly's advisory checklist is ready and requires officer review.");
+  }
+
+  async function reviewLawlyTriage(triageId: string) {
+    const done = await submitAction(
+      `/api/v1/registry/complaints/${params.id}/lawly-triage/${triageId}/review`,
+      "POST",
+    );
+    if (done) setActionMessage("The Lawly checklist was marked as reviewed. This does not change the complaint's status or disposition.");
+  }
+
   async function registerCase() {
     if (!window.confirm("Register this complaint as a formal case? This action creates a case record.")) return;
     const done = await submitAction(`/api/v1/registry/complaints/${params.id}/register-case`, "POST");
@@ -243,6 +272,28 @@ export function RegistryComplaintDetailPage() {
                 </Panel>
                 <Panel title="Assessment record" description="Provider output is shown as returned; configured status does not mean AI is operational.">
                   {data.assessment ? <><div className="detail-summary"><StatusBadge status={data.assessment.status} /><span className="muted-copy">Provider: {data.assessment.provider}</span></div><p>{data.assessment.explanation}</p>{data.assessment.missing_information.length > 0 && <p><strong>Missing information:</strong> {data.assessment.missing_information.join(", ")}</p>}</> : <EmptyState title="No assessment record" description="No assessment has been recorded for this complaint." />}
+                </Panel>
+                <Panel title="Lawly officer triage" description="A de-identified checklist for human review; it cannot determine mandate, reject a complaint, or make findings.">
+                  {data.lawly_triage ? (
+                    <div className="content-stack">
+                      <div className="detail-summary">
+                        <StatusBadge status={data.lawly_triage.status} />
+                        <span className="muted-copy">Provider: {data.lawly_triage.provider}</span>
+                      </div>
+                      <p>{data.lawly_triage.result.summary}</p>
+                      {data.lawly_triage.result.facts_to_verify.length > 0 && <div><strong>Facts to verify</strong><ul>{data.lawly_triage.result.facts_to_verify.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div>}
+                      {data.lawly_triage.result.missing_information.length > 0 && <div><strong>Possible missing information</strong><ul>{data.lawly_triage.result.missing_information.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div>}
+                      {data.lawly_triage.result.suggested_next_steps.length > 0 && <div><strong>Administrative steps to consider</strong><ul>{data.lawly_triage.result.suggested_next_steps.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div>}
+                      {data.lawly_triage.citations.length > 0 && <div><strong>Constitutional references</strong><ul>{data.lawly_triage.citations.map((item) => <li key={item.article}><a href={item.source_url} target="_blank" rel="noreferrer">Article {item.article}: {item.title}</a></li>)}</ul></div>}
+                      {data.lawly_triage.status === "pending_review" && <button className="button button-secondary" type="button" disabled={busy} onClick={() => reviewLawlyTriage(data.lawly_triage!.id)}>Mark checklist reviewed</button>}
+                    </div>
+                  ) : (
+                    <div className="content-stack">
+                      <p className="muted-copy">Lawly receives only the complaint title, category, and description after common identifiers are redacted. The response is stored for staff review and is not a decision.</p>
+                      <button className="button button-secondary" type="button" disabled={busy} onClick={runLawlyTriage}>Prepare triage checklist</button>
+                    </div>
+                  )}
+                  {data.lawly_triage?.status === "reviewed" && <small className="field-hint">Reviewed {data.lawly_triage.reviewed_at ? formatDate(data.lawly_triage.reviewed_at) : ""}.</small>}
                 </Panel>
               </div>
               <div className="content-stack">

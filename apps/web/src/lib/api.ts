@@ -1,7 +1,3 @@
-export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
-).replace(/\/+$/, "");
-
 export type UserRole =
   | "complainant"
   | "huduma_staff"
@@ -24,6 +20,30 @@ export interface AuthResponse {
   access_token: string;
   token_type: "bearer";
   user: UserProfile;
+}
+
+export type LawlyMode = "chat" | "intake_guidance" | "workflow_draft";
+
+export interface LawlyCitation {
+  article: string;
+  title: string;
+  source_url: string;
+}
+
+export interface LawlyTriageResult {
+  summary: string;
+  facts_to_verify: string[];
+  missing_information: string[];
+  suggested_next_steps: string[];
+}
+
+export interface LawlyResponse {
+  assistant: string;
+  answer: string;
+  draft: string | null;
+  citations: LawlyCitation[];
+  triage: LawlyTriageResult | null;
+  human_review_required: boolean;
 }
 
 export interface ComplaintCategory {
@@ -141,7 +161,7 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   token?: string,
 ): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(path, {
     ...options,
     credentials: "include",
     headers: createHeaders(options, token),
@@ -159,7 +179,7 @@ export async function apiDownload(
   path: string,
   token: string,
 ): Promise<ApiFile> {
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(path, {
     credentials: "include",
     headers: { Authorization: `Bearer ${token}` },
   });

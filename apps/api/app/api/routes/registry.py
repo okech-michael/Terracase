@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.routes.auth import get_current_user, record_audit
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.base import RoleName
 from app.models.models import (
@@ -19,6 +20,7 @@ from app.models.models import (
     Complaint,
     ComplaintStatus,
     ComplaintAssessment,
+    ComplaintAiTriage,
     ComplaintInformationRequest,
     ComplaintStatusHistory,
     Notification,
@@ -29,14 +31,35 @@ from app.schemas.complaints import CaseResponse, InformationRequestCreate, Revie
 from app.schemas.workflows import CaseAssignmentCreate
 from app.services.reference_service import generate_case_reference
 from app.services.ai import get_assessment_provider
+from app.schemas.lawly import LawlyTriageResponse
+from app.services.lawly import (
+    LawlyConfigurationError,
+    LawlyProviderError,
+    PROMPT_VERSION,
+    ask_lawly,
+)
 
 router = APIRouter(prefix="/registry", tags=["Registry"])
+settings = get_settings()
 
 
 def require_registry(user: User) -> User:
     if user.role.name not in {RoleName.REGISTRY_OFFICER, RoleName.ADMIN}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registry permissions required")
     return user
+
+
+def _triage_response(record: ComplaintAiTriage) -> LawlyTriageResponse:
+    stored_result = json.loads(record.result_json or "{}")
+    return LawlyTriageResponse(
+        id=str(record.id),
+        status=record.status,
+        provider=record.provider,
+        result=stored_result["triage"],
+        citations=stored_result.get("citations", []),
+        created_at=record.created_at.isoformat(),
+        reviewed_at=record.reviewed_at.isoformat() if record.reviewed_at else None,
+    )
 
 
 @router.get("/complaints")
@@ -75,6 +98,10 @@ async def list_complaints(
 
 
 async def get_complaint_for_registry(complaint_id: str, db: AsyncSession) -> Complaint:
+    try:
+        complaint_uuid = UUID(str(complaint_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Complaint not found") from exc
     result = await db.execute(
         select(Complaint).options(
             selectinload(Complaint.complainant),
@@ -84,7 +111,7 @@ async def get_complaint_for_registry(complaint_id: str, db: AsyncSession) -> Com
             selectinload(Complaint.information_requests),
             selectinload(Complaint.responses),
             selectinload(Complaint.status_history),
-        ).where(Complaint.id == complaint_id)
+        ).where(Complaint.id == complaint_uuid)
     )
     complaint = result.scalar_one_or_none()
     if not complaint:
@@ -249,6 +276,12 @@ async def registry_complaint_detail(
 ):
     require_registry(user)
     complaint = await get_complaint_for_registry(complaint_id, db)
+    latest_triage = await db.scalar(
+        select(ComplaintAiTriage)
+        .where(ComplaintAiTriage.complaint_id == complaint.id)
+        .order_by(ComplaintAiTriage.created_at.desc())
+        .limit(1)
+    )
     latest_assessment = max(complaint.assessments, key=lambda item: item.created_at, default=None)
     assessment = None
     if latest_assessment:
@@ -304,6 +337,7 @@ async def registry_complaint_detail(
             for document in complaint.documents
         ],
         "assessment": assessment,
+        "lawly_triage": _triage_response(latest_triage) if latest_triage else None,
         "information_requests": [
             {
                 "id": str(item.id),
@@ -323,6 +357,107 @@ async def registry_complaint_detail(
             for item in sorted(complaint.status_history, key=lambda value: value.created_at)
         ],
     }
+
+
+@router.post(
+    "/complaints/{complaint_id}/lawly-triage",
+    response_model=LawlyTriageResponse,
+)
+async def triage_registry_complaint(
+    complaint_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> LawlyTriageResponse:
+    require_registry(user)
+    complaint = await get_complaint_for_registry(complaint_id, db)
+    intake = json.dumps(
+        {
+            "title": complaint.title,
+            "category": complaint.category,
+            "description": complaint.description,
+        },
+        ensure_ascii=False,
+    )
+    if len(intake) > 10000:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="This complaint is too long to send for Lawly triage.",
+        )
+    try:
+        generation, citations = await ask_lawly(
+            user.role.name,
+            f"Review this de-identified complaint intake and prepare a triage checklist: {intake}",
+            mode="complaint_triage",
+        )
+    except LawlyConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LawlyProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    if generation.triage is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Lawly did not return the required triage checklist.",
+        )
+
+    record = ComplaintAiTriage(
+        complaint_id=complaint.id,
+        provider=settings.ai_provider,
+        status="pending_review",
+        result_json=json.dumps(
+            {
+                "prompt_version": PROMPT_VERSION,
+                "model": settings.ai_model or "gpt-4o-mini",
+                "triage": generation.triage.model_dump(mode="json"),
+                "citations": citations,
+            },
+            ensure_ascii=False,
+        ),
+    )
+    db.add(record)
+    await db.flush()
+    await record_audit(db, "complaint_ai_triage_requested", user.id, request, str(complaint.id))
+    await db.commit()
+    await db.refresh(record)
+    return _triage_response(record)
+
+
+@router.post(
+    "/complaints/{complaint_id}/lawly-triage/{triage_id}/review",
+    response_model=LawlyTriageResponse,
+)
+async def review_lawly_triage(
+    complaint_id: UUID,
+    triage_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> LawlyTriageResponse:
+    require_registry(user)
+    complaint = await get_complaint_for_registry(complaint_id, db)
+    record = await db.scalar(
+        select(ComplaintAiTriage).where(
+            ComplaintAiTriage.id == triage_id,
+            ComplaintAiTriage.complaint_id == complaint.id,
+        )
+    )
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lawly triage record not found")
+    if record.status == "reviewed":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Lawly triage has already been reviewed")
+    record.status = "reviewed"
+    record.reviewed_by_id = user.id
+    record.reviewed_at = datetime.now(timezone.utc)
+    await record_audit(db, "complaint_ai_triage_reviewed", user.id, request, str(complaint.id))
+    await db.commit()
+    await db.refresh(record)
+    return _triage_response(record)
 
 
 @router.post("/complaints/{complaint_id}/request-information")

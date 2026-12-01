@@ -5,7 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   Archive,
+  ArrowUpRight,
   Bell,
+  Bot,
   BriefcaseBusiness,
   ChartNoAxesCombined,
   ChevronDown,
@@ -34,6 +36,7 @@ type NavItem = {
 
 const commonItems: NavItem[] = [
   { label: "Work queue", href: "/workflows", icon: ClipboardList },
+  { label: "Lawly assistant", href: "/lawly", icon: Bot },
   { label: "Notifications", href: "/notifications", icon: Bell },
 ];
 
@@ -115,6 +118,7 @@ export function DashboardShell({
   const role = user?.role ?? "complainant";
   const items = navigation[role];
   const label = roleLabel ?? roleLabels[role];
+  const isDashboardHome = pathname.endsWith("/dashboard");
 
   useEffect(() => {
     let active = true;
@@ -255,6 +259,22 @@ export function DashboardShell({
               <h1>{title}</h1>
             </div>
           </div>
+          {isDashboardHome && (
+            <section className="lawly-dashboard-launch" aria-labelledby="lawly-dashboard-title">
+              <span className="lawly-dashboard-icon"><Bot size={21} aria-hidden="true" /></span>
+              <div className="lawly-dashboard-copy">
+                <p className="lawly-dashboard-kicker">Lawly AI assistant</p>
+                <h2 id="lawly-dashboard-title">Guidance for your next step</h2>
+                <p>
+                  Explore constitutional references, complaint-intake guidance, and editable workflow drafts.
+                  Lawly is advisory only; provider responses require server-side AI configuration.
+                </p>
+              </div>
+              <Link className="button button-primary lawly-dashboard-action" href="/lawly">
+                Open Lawly <ArrowUpRight size={15} />
+              </Link>
+            </section>
+          )}
           {logoutError && <p className="alert alert-error" role="alert">{logoutError}</p>}
           {children}
         </main>

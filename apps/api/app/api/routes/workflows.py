@@ -4,7 +4,6 @@ from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -15,7 +14,7 @@ from app.core.database import get_db
 from app.models.base import RoleName
 from app.models.models import Case, CaseAssignment, CaseStatus, User, WorkflowRecord
 from app.schemas.workflows import CaseAssignmentCreate, WorkflowCreate, WorkflowResponse, WorkflowReview
-from app.services.lawly import LawlyConfigurationError, ask_lawly
+from app.services.lawly import LawlyConfigurationError, LawlyProviderError, ask_lawly
 from app.services.storage import LocalDocumentStorage
 
 router = APIRouter(prefix="/workflows", tags=["Professional workflows"])
@@ -137,8 +136,9 @@ async def create_workflow(
         if not payload.case_reference:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A case reference is required")
         case = await _assigned_case(db, user, payload.case_reference)
-    ai_draft = None
-    if payload.generate_ai:
+    ai_draft = payload.ai_draft.strip() if payload.ai_draft and payload.ai_draft.strip() else None
+    ai_generated = False
+    if payload.generate_ai and ai_draft is None:
         prompt = (
             f"Prepare a human-reviewable {payload.workflow_type.replace('_', ' ')} draft for the "
             f"Advocates Complaints Commission. Do not invent facts, make findings, decide liability, "
@@ -148,15 +148,20 @@ async def create_workflow(
             f"Proposed date, if any: {payload.scheduled_at.isoformat() if payload.scheduled_at else 'not set'}."
         )
         try:
-            generation, _citations = await ask_lawly(user.role.name, prompt)
+            generation, _citations = await ask_lawly(
+                user.role.name,
+                prompt,
+                mode="workflow_draft",
+            )
         except LawlyConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
-        except httpx.HTTPError as exc:
+        except LawlyProviderError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Lawly could not reach the configured AI provider",
+                detail=str(exc),
             ) from exc
         ai_draft = generation.draft or generation.answer
+        ai_generated = True
 
     record = WorkflowRecord(
         created_by_id=user.id,
@@ -172,6 +177,10 @@ async def create_workflow(
     db.add(record)
     await db.flush()
     await record_audit(db, "workflow_record_created", user.id, request, str(record.id))
+    if ai_generated:
+        await record_audit(db, "lawly_workflow_draft_generated", user.id, request, str(record.id))
+    elif ai_draft:
+        await record_audit(db, "lawly_workflow_draft_saved", user.id, request, str(record.id))
     await db.commit()
     await db.refresh(record)
     return _response(record)
