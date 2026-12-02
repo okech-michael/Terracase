@@ -82,7 +82,7 @@ export function RegistryComplaintQueuePage() {
   const [status, setStatus] = useState("all");
   const [page, setPage] = useState(0);
   const pageSize = 10;
-  const complaints = data ?? [];
+  const complaints = useMemo(() => data ?? [], [data]);
   const statuses = useMemo(() => Array.from(new Set(complaints.map((item) => item.status))), [complaints]);
   const filtered = complaints.filter((item) => {
     const search = `${item.reference} ${item.title} ${item.category} ${item.advocate_name ?? ""}`.toLowerCase();
@@ -161,6 +161,9 @@ export function RegistryComplaintDetailPage() {
   const [actionError, setActionError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const hasOpenInformationRequest = data?.information_requests.some((item) => !item.resolved_at) ?? false;
+  const canRegisterCase =
+    data?.complaint.status === "registry_review" && !hasOpenInformationRequest;
 
   async function submitAction(path: string, method: "POST", body?: unknown) {
     setBusy(true);
@@ -262,8 +265,9 @@ export function RegistryComplaintDetailPage() {
                   </div>
                 </Panel>
                 <Panel title="Register a case">
-                  <p className="muted-copy">Registration creates a formal case record for this complaint. Verify the review before proceeding.</p>
-                  <button className="button button-secondary" type="button" disabled={busy || data.complaint.status === "case_registered"} onClick={registerCase}>{data.complaint.status === "case_registered" ? "Already registered" : "Register formal case"}</button>
+                  <p className="muted-copy">Registration creates a formal case record for this complaint. Record a registry review and resolve outstanding information requests first.</p>
+                  {data.complaint.status === "case_registered" ? <StatusBadge status="case_registered" /> : !canRegisterCase ? <InlineNotice tone="warning">Registration is unavailable until the complaint is in registry review and all information requests are resolved. The backend must enforce these prerequisites independently.</InlineNotice> : null}
+                  <button className="button button-secondary" type="button" disabled={busy || !canRegisterCase} onClick={registerCase}>{data.complaint.status === "case_registered" ? "Already registered" : "Register formal case"}</button>
                 </Panel>
                 <Panel title="Status history">
                   {data.timeline.length === 0 ? <EmptyState title="No status history" description="The API has not returned status history for this complaint." /> : <div className="activity-list">{data.timeline.map((item, index) => (

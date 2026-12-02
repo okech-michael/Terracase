@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import type { UserRole } from "@/lib/api";
+import { isRoleAllowed } from "@/lib/role-access.mjs";
 import { useAuth } from "./auth-provider";
 
 export function ProtectedRoute({
@@ -14,8 +15,7 @@ export function ProtectedRoute({
 }) {
   const { user, loading, sessionIssue } = useAuth();
   const router = useRouter();
-  const allowedRoles = Array.isArray(role) ? role : [role];
-  const authorised = user ? allowedRoles.includes(user.role) : false;
+  const authorised = isRoleAllowed(user?.role, role);
 
   useEffect(() => {
     if (loading) return;

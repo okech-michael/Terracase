@@ -1,58 +1,76 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 
 export function useApiResource<T>(path: string | null) {
   const { authorizedRequest, user, loading: authLoading } = useAuth();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(Boolean(path));
-  const [error, setError] = useState<string | null>(null);
+  const [resource, setResource] = useState<{
+    key: string | null;
+    data: T | null;
+    error: string | null;
+  }>({ key: null, data: null, error: null });
   const [revision, setRevision] = useState(0);
 
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const key =
+    !authLoading && user && path
+      ? JSON.stringify([user.id, path, revision])
+      : null;
+  const hasCurrentResource = key !== null && resource.key === key;
 
   useEffect(() => {
-    if (authLoading) {
-      setLoading(Boolean(path));
-      return;
-    }
-
-    if (!user) {
-      setLoading(false);
-      setData(null);
-      setError(null);
-      return;
-    }
-
-    if (!path) {
-      setLoading(false);
-      setData(null);
-      setError(null);
-      return;
-    }
+    if (!key || !path) return;
 
     let active = true;
-    setLoading(true);
-    setError(null);
-    setData(null);
     authorizedRequest<T>(path)
-      .then((result) => {
-        if (active) setData(result);
+      .then((data) => {
+        if (active) setResource({ key, data, error: null });
       })
       .catch((caught: unknown) => {
         if (active) {
-          setError(caught instanceof Error ? caught.message : "The request could not be completed.");
+          setResource({
+            key,
+            data: null,
+            error: caught instanceof Error
+              ? caught.message
+              : "The request could not be completed.",
+          });
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
 
     return () => {
       active = false;
     };
-  }, [authLoading, authorizedRequest, path, revision, user]);
+  }, [authorizedRequest, key, path]);
 
-  return { data, loading, error, reload, setData };
+  const setData = useCallback<Dispatch<SetStateAction<T | null>>>(
+    (nextData) => {
+      if (!key) return;
+      setResource((current) => ({
+        key,
+        data: typeof nextData === "function"
+          ? (nextData as (previous: T | null) => T | null)(
+              current.key === key ? current.data : null,
+            )
+          : nextData,
+        error: current.key === key ? current.error : null,
+      }));
+    },
+    [key],
+  );
+
+  return {
+    data: hasCurrentResource ? resource.data : null,
+    loading: Boolean(path) && (authLoading || Boolean(user && !hasCurrentResource)),
+    error: hasCurrentResource ? resource.error : null,
+    reload,
+    setData,
+  };
 }

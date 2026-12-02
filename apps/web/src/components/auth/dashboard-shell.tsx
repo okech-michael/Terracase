@@ -53,7 +53,6 @@ const navigation: Record<UserRole, NavItem[]> = {
     { label: "Complaint queue", href: "/registry/complaints", icon: ClipboardList },
     { label: "Registered cases", href: "/registry/cases", icon: FolderKanban },
     { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
-    { label: "Finance", href: "/finance", icon: Landmark },
     ...commonItems,
   ],
   investigator: [
@@ -64,7 +63,6 @@ const navigation: Record<UserRole, NavItem[]> = {
   adr_officer: [
     { label: "Overview", href: "/adr/dashboard", icon: House },
     { label: "ADR referrals", href: "/adr/referrals", icon: Gavel },
-    { label: "Finance", href: "/finance", icon: Landmark },
     ...commonItems,
   ],
   admin: [
@@ -129,10 +127,6 @@ export function DashboardShell({
     };
   }, [authorizedRequest]);
 
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [pathname]);
-
   async function signOut() {
     setLogoutError("");
     try {
@@ -174,6 +168,7 @@ export function DashboardShell({
                 href={href}
                 key={href}
                 aria-current={active ? "page" : undefined}
+                onClick={() => setMenuOpen(false)}
               >
                 <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
                 <span>{itemLabel}</span>
