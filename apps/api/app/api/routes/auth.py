@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -22,8 +21,6 @@ from app.models.base import RoleName
 from app.models.models import AuditLog, AuthSession, PasswordResetToken, Role, User
 from app.schemas.auth import (
     ChangePasswordRequest,
-    AdminCreateUserRequest,
-    DemoLoginRequest,
     ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
@@ -35,16 +32,6 @@ from app.schemas.auth import (
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 settings = get_settings()
-DEMO_PASSWORD_HASH_PREFIX = "demo-only$"
-DEMO_PROFILES = {
-    RoleName.COMPLAINANT: ("demo.complainant@example.com", "Demo Complainant"),
-    RoleName.HUDUMA_STAFF: ("demo.huduma@example.com", "Demo Huduma Officer"),
-    RoleName.REGISTRY_OFFICER: ("demo.registry@example.com", "Demo Registry Officer"),
-    RoleName.INVESTIGATOR: ("demo.investigator@example.com", "Demo Investigator"),
-    RoleName.ADR_OFFICER: ("demo.adr@example.com", "Demo ADR Officer"),
-    RoleName.ADVOCATE: ("demo.advocate@example.com", "Demo Advocate"),
-}
-DEMO_EMAILS = {email for email, _name in DEMO_PROFILES.values()}
 
 
 def user_response(user: User) -> UserResponse:
@@ -122,19 +109,13 @@ def set_refresh_cookie(response: Response, token: str) -> None:
     )
 
 
-async def issue_auth(
-    db: AsyncSession,
-    user: User,
-    refresh_lifetime: timedelta | None = None,
-) -> tuple[str, str]:
+async def issue_auth(db: AsyncSession, user: User) -> tuple[str, str]:
     access_token = create_access_token(str(user.id), user.role.name.value)
     refresh_token = create_refresh_token()
     db.add(AuthSession(
         user_id=user.id,
         token_hash=token_hash(refresh_token),
-        expires_at=datetime.now(timezone.utc) + (
-            refresh_lifetime or timedelta(days=settings.refresh_token_expire_days)
-        ),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days),
     ))
     await db.flush()
     return access_token, refresh_token
@@ -142,8 +123,6 @@ async def issue_auth(
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, response_model=TokenResponse)
 async def register(payload: RegisterRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    if payload.email.lower() in DEMO_EMAILS:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This email is reserved for demo sign-in")
     existing = await db.execute(select(User).where(func.lower(User.email) == payload.email.lower()))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists")
@@ -168,11 +147,7 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
 async def login(payload: LoginRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).options(selectinload(User.role)).where(func.lower(User.email) == payload.email.lower()))
     user = result.scalar_one_or_none()
-    if (
-        not user
-        or user.password_hash.startswith(DEMO_PASSWORD_HASH_PREFIX)
-        or not verify_password(payload.password, user.password_hash)
-    ):
+    if not user or not verify_password(payload.password, user.password_hash):
         await record_audit(db, "login_failed", None, request)
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
@@ -184,50 +159,6 @@ async def login(payload: LoginRequest, request: Request, response: Response, db:
     await record_audit(db, "login_success", user.id, request, str(user.id))
     await db.commit()
     set_refresh_cookie(response, refresh_token)
-    return TokenResponse(access_token=access_token, user=user_response(user))
-
-
-@router.post("/demo", response_model=TokenResponse)
-async def demo_login(
-    payload: DemoLoginRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    if not settings.demo_auth_enabled or settings.app_env.lower() != "development":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo sign-in is unavailable")
-
-    profile = DEMO_PROFILES.get(payload.role)
-    if profile is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Demo access is unavailable for this role")
-
-    email, name = profile
-    role = await db.scalar(select(Role).where(Role.name == payload.role))
-    if role is None:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Role configuration is unavailable")
-
-    user = await db.scalar(
-        select(User).options(selectinload(User.role)).where(func.lower(User.email) == email)
-    )
-    if user is None:
-        user = User(
-            email=email,
-            full_name=name,
-            password_hash=DEMO_PASSWORD_HASH_PREFIX + hash_password(secrets.token_urlsafe(48)),
-            role_id=role.id,
-        )
-        db.add(user)
-        await db.flush()
-        user.role = role
-    elif (
-        not user.is_active
-        or user.role.name != payload.role
-        or not user.password_hash.startswith(DEMO_PASSWORD_HASH_PREFIX)
-    ):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Demo account is unavailable")
-
-    access_token = create_access_token(str(user.id), user.role.name.value)
-    await record_audit(db, "demo_login_success", user.id, request, str(user.id))
-    await db.commit()
     return TokenResponse(access_token=access_token, user=user_response(user))
 
 
@@ -331,38 +262,6 @@ async def list_users(db: AsyncSession = Depends(get_db), admin: User = Depends(r
         statement = statement.where(func.lower(User.full_name).like(func.lower(term)) | func.lower(User.email).like(func.lower(term)))
     users = (await db.execute(statement)).scalars().all()
     return [user_response(user) for user in users]
-
-
-@router.post("/users", status_code=status.HTTP_201_CREATED, response_model=UserResponse)
-async def create_user(
-    payload: AdminCreateUserRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-):
-    email = payload.email.lower()
-    if email in DEMO_EMAILS:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This email is reserved for demo sign-in")
-    existing = await db.scalar(select(User).where(func.lower(User.email) == email))
-    if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists")
-    role = await db.scalar(select(Role).where(Role.name == payload.role))
-    if not role:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Role configuration is unavailable")
-    user = User(
-        email=email,
-        full_name=payload.name.strip(),
-        password_hash=hash_password(payload.password),
-        role_id=role.id,
-    )
-    db.add(user)
-    await db.flush()
-    user.role = role
-    await record_audit(db, "user_created_by_admin", admin.id, request, str(user.id))
-    await db.commit()
-    await db.refresh(user)
-    user.role = role
-    return user_response(user)
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)

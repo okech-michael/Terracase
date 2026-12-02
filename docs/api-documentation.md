@@ -37,17 +37,16 @@ Revokes the active refresh session.
 ## Role permissions
 
 - Complainant: own profile and own complaint workflow
-- Huduma staff: assisted intake and public-awareness drafts
-- Registry officer: complaint review, case registration, assignments, and integrity-information requests
-- Investigator: assigned cases, evidence imports, hearing briefs, and tribunal follow-up
-- ADR officer: mediation proposals for assigned cases
+- Huduma staff: authorised assisted intake
+- Registry officer: complaint and case registration
+- Investigator: assigned cases and authorised documents
+- ADR officer: authorised ADR records and payments
 - Admin: user and role administration
-- Advocate: responses and good-standing requests for assigned cases
+- Advocate: authorised response and submission workflow
 
 Administrator-only endpoints:
 
 - `GET /api/v1/auth/users`
-- `POST /api/v1/auth/users`
 - `PATCH /api/v1/auth/users/{user_id}`
 
 ## Complaint intake
@@ -70,52 +69,11 @@ Complainant endpoints require an authenticated account and enforce ownership. Co
 
 - `GET /api/v1/registry/complaints`
 - `GET /api/v1/registry/complaints/{complaint_id}`
-- `POST /api/v1/registry/complaints/{complaint_id}/assess`
 - `POST /api/v1/registry/complaints/{complaint_id}/request-information`
 - `POST /api/v1/registry/complaints/{complaint_id}/review`
 - `POST /api/v1/registry/complaints/{complaint_id}/register-case`
-- `GET /api/v1/registry/cases`
-- `GET /api/v1/registry/assignable-users?role=investigator`
-- `POST /api/v1/registry/cases/{case_id}/assignments`
 
 Registry routes require the registry-officer or administrator role.
-
-## ACC professional workflows
-
-- `GET /api/v1/workflows` — records created by the authenticated user; registry and administrators can review the overall queue
-- `GET /api/v1/workflows/cases` — cases assigned to an investigator, ADR officer, or advocate
-- `POST /api/v1/workflows` — create a workflow draft or service request, optionally asking Lawly for an editable draft
-- `POST /api/v1/workflows/evidence` — import an evidence file for an assigned case (10 MB maximum; PDF, image, DOCX, or text)
-- `GET /api/v1/workflows/{workflow_id}/evidence` — download an evidence file subject to access checks
-- `POST /api/v1/workflows/{workflow_id}/review` — human approval or request for changes; approving a mediation with a candidate date marks it scheduled
-
-Workflow types cover hearing briefs, evidence, mediation, advocate responses, assisted intake, public awareness, advocate-integrity information, good-standing requests, and tribunal follow-up. Case-bound actions require a real case assignment. AI content is optional, remains a draft, and is never filed, sent, or approved automatically. These workflow records support operational drafts and requests; they do not replace formal statutory submissions or the Commission's legal determinations.
-
-## AI assistance
-
-- `POST /api/v1/ai/lawly` — authenticated, role-aware chat, complaint-intake guidance, and workflow drafting. Send `mode` as `chat`, `intake_guidance`, or `workflow_draft`; it defaults to `chat`.
-- `POST /api/v1/registry/complaints/{complaint_id}/lawly-triage` — registry/admin-only advisory checklist for facts to verify, missing information, and possible administrative next steps.
-- `POST /api/v1/registry/complaints/{complaint_id}/lawly-triage/{triage_id}/review` — record that an authorised registry user reviewed the checklist.
-
-Lawly requires an authenticated user and `AI_PROVIDER=openai` plus the API server's
-`AI_API_KEY`; `AI_MODEL` is optional and defaults to `gpt-4o-mini`. Never put the key
-in a browser variable or source control. The assistant uses a role-specific set of
-Constitution of Kenya article summaries and returns links to the source pages. It is
-not a general web search or an authoritative legal opinion.
-
-The application does not persist chat prompts or responses. Common email, Kenyan
-phone, labelled identity-number, labelled name, and labelled address patterns are
-redacted before Lawly provider requests, but this heuristic redaction is not
-guaranteed and must not be treated as anonymisation. Complaint triage sends only
-the title, category, and description (not complainant/contact fields or documents),
-stores the output with provider/model and prompt-version metadata, and remains
-pending until an officer marks it reviewed. That review marker does not change the
-complaint's status or disposition. AI output never determines mandate, liability,
-credibility, discipline, rejection, or an outcome; an authorised human makes all
-decisions. Do not send real confidential records to an external provider before
-privacy, cross-border transfer, and processor approvals are complete.
-
-The workflow taxonomy reflects the ACC's published [review and investigation](https://acc.go.ke/review-and-investigation-stage), [IHADR/ADR](https://acc.go.ke/alternative-dispute-resolution), [prosecution](https://acc.go.ke/prosecution-stage), and [mandate](https://acc.go.ke/mandate).
 
 ## Case management
 

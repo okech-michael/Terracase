@@ -7,8 +7,6 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.health import router as health_router
 from app.api.routes.complaints import router as complaints_router
 from app.api.routes.registry import router as registry_router
-from app.api.routes.ai import router as ai_router
-from app.api.routes.workflows import router as workflows_router
 from app.api.routes.cases import router as cases_router
 from app.api.routes.investigations import router as investigations_router
 from app.api.routes.adr import router as adr_router
@@ -54,8 +52,6 @@ app.include_router(health_router, prefix=settings.api_v1_prefix)
 app.include_router(auth_router, prefix=settings.api_v1_prefix)
 app.include_router(complaints_router, prefix=settings.api_v1_prefix)
 app.include_router(registry_router, prefix=settings.api_v1_prefix)
-app.include_router(ai_router, prefix=settings.api_v1_prefix)
-app.include_router(workflows_router, prefix=settings.api_v1_prefix)
 app.include_router(cases_router, prefix=settings.api_v1_prefix)
 app.include_router(investigations_router, prefix=settings.api_v1_prefix)
 app.include_router(adr_router, prefix=settings.api_v1_prefix)

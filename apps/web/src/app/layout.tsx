@@ -3,9 +3,8 @@ import { AuthProvider } from "@/components/auth/auth-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TerraCase | Advocates Complaints Commission",
-  description:
-    "Submit and follow complaints about advocates through the Advocates Complaints Commission of Kenya.",
+  title: "TerraCase",
+  description: "AI-powered complaint management and investigation platform",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

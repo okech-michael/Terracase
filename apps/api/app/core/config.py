@@ -1,13 +1,5 @@
 from functools import lru_cache
-from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-CONFIG_PATH = Path(__file__).resolve()
-PROJECT_ROOT = next(
-    (parent for parent in CONFIG_PATH.parents if (parent / "apps" / "web").is_dir()),
-    CONFIG_PATH.parents[2],
-)
 
 
 class Settings(BaseSettings):
@@ -24,14 +16,10 @@ class Settings(BaseSettings):
     password_reset_expire_minutes: int = 30
     auth_cookie_name: str = "terracase_refresh"
     auth_cookie_secure: bool = False
-    demo_auth_enabled: bool = True
     app_cors_origins: str = "http://localhost:3000"
     ai_provider: str = "none"
     ai_api_key: str | None = None
     ai_model: str | None = None
-    lawly_provider: str | None = None
-    lawly_model: str | None = None
-    lawly_base_url: str = "http://localhost:11434"
     document_storage_root: str = "var/documents"
     storage_provider: str = "local"
     ocr_provider: str = "none"
@@ -39,7 +27,7 @@ class Settings(BaseSettings):
     payment_provider: str = "none"
     email_provider: str = "none"
 
-    model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
     def cors_origins(self) -> list[str]:

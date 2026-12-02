@@ -14,6 +14,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'awaiting_information'")
+        op.execute("ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'registry_review'")
+        op.execute("ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'case_registered'")
+        op.execute("ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'out_of_scope'")
     op.add_column("complaints", sa.Column("advocate_law_firm", sa.String(255)))
     op.add_column("complaints", sa.Column("advocate_reference", sa.String(255)))
     op.add_column("complaints", sa.Column("advocate_contact", sa.String(255)))

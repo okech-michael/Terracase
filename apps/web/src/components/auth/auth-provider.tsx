@@ -18,21 +18,12 @@ import {
   type UserProfile,
 } from "@/lib/api";
 
-export type DemoRole =
-  | "complainant"
-  | "huduma_staff"
-  | "registry_officer"
-  | "investigator"
-  | "adr_officer"
-  | "advocate";
-
 type AuthContextValue = {
   user: UserProfile | null;
   accessToken: string | null;
   loading: boolean;
   sessionIssue: string | null;
   login: (email: string, password: string) => Promise<UserProfile>;
-  demoLogin: (role: DemoRole) => Promise<UserProfile>;
   register: (name: string, email: string, password: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
   authorizedRequest: <T>(path: string, options?: RequestInit) => Promise<T>;
@@ -90,17 +81,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const result = await apiRequest<AuthResponse>("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
-    });
-    setAccessToken(result.access_token);
-    setUser(result.user);
-    setSessionIssue(null);
-    return result.user;
-  }, []);
-
-  const demoLogin = useCallback(async (role: DemoRole) => {
-    const result = await apiRequest<AuthResponse>("/api/v1/auth/demo", {
-      method: "POST",
-      body: JSON.stringify({ role }),
     });
     setAccessToken(result.access_token);
     setUser(result.user);
@@ -181,7 +161,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       sessionIssue,
       login,
-      demoLogin,
       register,
       logout,
       authorizedRequest,
@@ -193,7 +172,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       sessionIssue,
       login,
-      demoLogin,
       register,
       logout,
       authorizedRequest,

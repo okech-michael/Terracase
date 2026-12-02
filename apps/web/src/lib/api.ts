@@ -1,3 +1,7 @@
+export const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+).replace(/\/+$/, "");
+
 export type UserRole =
   | "complainant"
   | "huduma_staff"
@@ -20,30 +24,6 @@ export interface AuthResponse {
   access_token: string;
   token_type: "bearer";
   user: UserProfile;
-}
-
-export type LawlyMode = "chat" | "intake_guidance" | "workflow_draft";
-
-export interface LawlyCitation {
-  article: string;
-  title: string;
-  source_url: string;
-}
-
-export interface LawlyTriageResult {
-  summary: string;
-  facts_to_verify: string[];
-  missing_information: string[];
-  suggested_next_steps: string[];
-}
-
-export interface LawlyResponse {
-  assistant: string;
-  answer: string;
-  draft: string | null;
-  citations: LawlyCitation[];
-  triage: LawlyTriageResult | null;
-  human_review_required: boolean;
 }
 
 export interface ComplaintCategory {
@@ -132,21 +112,6 @@ function errorMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
-async function createApiError(response: Response, fallback: string): Promise<ApiError> {
-  const responseText = await response.text();
-  let body: unknown;
-  try {
-    body = JSON.parse(responseText);
-  } catch {
-    body = undefined;
-  }
-  const detail = responseText.trim().slice(0, 200) || response.statusText || fallback;
-  return new ApiError(
-    errorMessage(body, `Request failed (HTTP ${response.status}): ${detail}`),
-    response.status,
-  );
-}
-
 function createHeaders(options: RequestInit, token?: string): Headers {
   const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -161,14 +126,23 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   token?: string,
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(`${API_URL}${path}`, {
     ...options,
     credentials: "include",
     headers: createHeaders(options, token),
   });
 
   if (!response.ok) {
-    throw await createApiError(response, "The request could not be completed.");
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    throw new ApiError(
+      errorMessage(body, response.statusText || "The request could not be completed."),
+      response.status,
+    );
   }
 
   if (response.status === 204) return undefined as T;
@@ -179,13 +153,22 @@ export async function apiDownload(
   path: string,
   token: string,
 ): Promise<ApiFile> {
-  const response = await fetch(path, {
+  const response = await fetch(`${API_URL}${path}`, {
     credentials: "include",
     headers: { Authorization: `Bearer ${token}` },
   });
 
   if (!response.ok) {
-    throw await createApiError(response, "The file could not be downloaded.");
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    throw new ApiError(
+      errorMessage(body, response.statusText || "The file could not be downloaded."),
+      response.status,
+    );
   }
 
   const disposition = response.headers.get("Content-Disposition") ?? "";

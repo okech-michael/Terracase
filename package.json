@@ -3,7 +3,6 @@
   "private": true,
   "workspaces": ["apps/web"],
   "scripts": {
-    "dev": "npm run dev --workspace=apps/web",
     "dev:web": "npm run dev --workspace=apps/web",
     "build:web": "npm run build --workspace=apps/web",
     "test": "npm run test --workspace=apps/web"

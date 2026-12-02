@@ -20,48 +20,19 @@ services:
     ports:
       - "6379:6379"
 
-  ollama:
-    image: ollama/ollama
-    environment:
-      OLLAMA_HOST: 0.0.0.0:11434
-      OLLAMA_FLASH_ATTENTION: "1"
-      OLLAMA_KV_CACHE_TYPE: q8_0
-      OLLAMA_NUM_PARALLEL: "1"
-    ports:
-      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   api:
     build:
       context: ./apps/api
     environment:
-      APP_ENV: development
-      DEMO_AUTH_ENABLED: ${DEMO_AUTH_ENABLED:-true}
       DATABASE_URL: postgresql+asyncpg://terracase:terracase@postgres:5432/terracase
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET_KEY: change-this-in-production
       APP_CORS_ORIGINS: http://localhost:3000
-      AI_PROVIDER: ${AI_PROVIDER:-none}
-      AI_API_KEY: ${AI_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
-      LAWLY_PROVIDER: ${LAWLY_PROVIDER:-ollama}
-      LAWLY_MODEL: ${LAWLY_MODEL:-llama3.2:3b}
-      LAWLY_BASE_URL: http://ollama:11434
     ports:
       - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
-      ollama:
-        condition: service_healthy
 
 volumes:
   postgres_data:
-  ollama_data:

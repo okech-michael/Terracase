@@ -31,7 +31,6 @@ from app.schemas.complaints import (
     AssessmentResponse,
     CaseResponse,
     ComplaintCreate,
-    ComplaintDraftAssessment,
     ComplaintDetail,
     ComplaintResponseCreate,
     ComplaintResponse as ComplaintListResponse,
@@ -147,18 +146,6 @@ async def my_complaints(
         ).order_by(Complaint.created_at.desc())
     )
     return [complaint_response(item) for item in result.scalars().all()]
-
-
-@router.post("/assess-draft")
-async def assess_complaint_draft(
-    payload: ComplaintDraftAssessment,
-    user: User = Depends(get_current_user),
-):
-    if user.role.name != RoleName.COMPLAINANT:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only complainants may assess a complaint draft")
-    provider = get_assessment_provider()
-    assessment = await provider.assess(payload.model_dump(mode="json"))
-    return {"provider": provider.name, **assessment.model_dump()}
 
 
 @router.get("/categories")
