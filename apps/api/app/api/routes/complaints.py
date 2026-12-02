@@ -39,7 +39,7 @@ from app.schemas.complaints import (
 )
 from app.services.reference_service import generate_case_reference, generate_complaint_reference
 from app.services.storage import LocalDocumentStorage
-from app.services.ai import get_assessment_provider
+from app.services.ai import AssessmentProviderError, get_assessment_provider
 
 router = APIRouter(prefix="/complaints", tags=["Complaints"])
 storage = LocalDocumentStorage()
@@ -211,6 +211,16 @@ async def get_complaint(
         created_at=complaint.created_at,
         updated_at=complaint.updated_at,
         case_reference=complaint.case.reference if complaint.case else None,
+        information_requests=[
+            {
+                "id": item.id,
+                "message": item.message,
+                "required_items": json.loads(item.required_items),
+                "resolved_at": item.resolved_at,
+                "created_at": item.created_at,
+            }
+            for item in complaint.information_requests
+        ],
     )
     return data
 
@@ -320,27 +330,51 @@ async def respond_to_information_request(
     user: User = Depends(get_current_user),
 ):
     complaint = await get_owned_complaint(complaint_id, user, db)
-    request_id = None
+    if complaint.status != ComplaintStatus.AWAITING_INFORMATION:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This complaint is not awaiting information")
+
+    open_requests = list(await db.scalars(
+        select(ComplaintInformationRequest)
+        .where(
+            ComplaintInformationRequest.complaint_id == complaint.id,
+            ComplaintInformationRequest.resolved_at.is_(None),
+        )
+        .order_by(ComplaintInformationRequest.created_at)
+        .with_for_update()
+    ))
+    if not open_requests:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There are no open information requests")
+
     if payload.request_id:
-        information_request = await db.get(ComplaintInformationRequest, payload.request_id)
-        if not information_request or information_request.complaint_id != complaint.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Information request not found")
-        request_id = information_request.id
-        information_request.resolved_at = datetime.now(timezone.utc)
+        information_request = next(
+            (item for item in open_requests if item.id == payload.request_id),
+            None,
+        )
+        if not information_request:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Open information request not found")
+    elif len(open_requests) == 1:
+        information_request = open_requests[0]
+    else:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Select the information request being answered")
+
+    information_request.resolved_at = datetime.now(timezone.utc)
+    remaining_requests = len(open_requests) > 1
     response = ComplaintResponse(
         complaint_id=complaint.id,
         submitted_by_id=user.id,
-        request_id=request_id,
+        request_id=information_request.id,
         message=payload.message.strip(),
     )
     db.add(response)
-    complaint.status = ComplaintStatus.REGISTRY_REVIEW
-    complaint.completeness_status = "clarification_received"
+    old_status = complaint.status.value
+    if not remaining_requests:
+        complaint.status = ComplaintStatus.REGISTRY_REVIEW
+        complaint.completeness_status = "clarification_received"
     db.add(ComplaintStatusHistory(
         complaint_id=complaint.id,
         actor_id=user.id,
-        from_status="awaiting_information",
-        to_status="registry_review",
+        from_status=old_status,
+        to_status=complaint.status.value,
         note="Complainant submitted an information response",
     ))
     db.add(Notification(
@@ -363,17 +397,22 @@ async def assess_complaint(
 ):
     complaint = await get_owned_complaint(complaint_id, user, db)
     provider = get_assessment_provider()
-    assessment_data = await provider.assess({
-        "title": complaint.title,
-        "description": complaint.description,
-        "category": complaint.category,
-        "advocate_name": complaint.advocate_name,
-        "incident_date": complaint.incident_date.isoformat() if complaint.incident_date else None,
-        "amount_involved": complaint.amount_involved,
-        "claimed_amount": str(complaint.claimed_amount) if complaint.claimed_amount is not None else None,
-        "claimed_currency": complaint.claimed_currency,
-        "document_count": len(complaint.documents),
-    })
+    try:
+        assessment_data = await provider.assess({
+            "title": complaint.title,
+            "description": complaint.description,
+            "category": complaint.category,
+            "incident_date": complaint.incident_date.isoformat() if complaint.incident_date else None,
+            "amount_involved": complaint.amount_involved,
+            "claimed_amount": str(complaint.claimed_amount) if complaint.claimed_amount is not None else None,
+            "claimed_currency": complaint.claimed_currency,
+            "document_count": len(complaint.documents),
+        })
+    except AssessmentProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
     assessment = ComplaintAssessment(
         complaint_id=complaint.id,
         status=assessment_data.status,
@@ -444,7 +483,6 @@ async def complaint_timeline(
     return [
         {
             "to_status": item.to_status,
-            "note": item.note,
             "created_at": item.created_at.isoformat(),
         }
         for item in sorted(complaint.status_history, key=lambda value: value.created_at)

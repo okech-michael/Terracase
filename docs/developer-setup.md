@@ -102,7 +102,11 @@ See [.env.example](../.env.example) for the canonical names and local examples.
 | `AUTH_COOKIE_NAME`, `AUTH_COOKIE_SECURE` | Refresh cookie settings; production HTTPS requires Secure cookies |
 | `APP_CORS_ORIGINS` | Allowed browser origins |
 | `NEXT_PUBLIC_API_URL` | Browser-visible backend URL |
-| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | AI provider configuration fields; provider execution is not implemented |
+| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | OpenAI assessment provider and model configuration |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini assessment provider and model configuration |
+| `AI_EXTERNAL_PROCESSING_APPROVED` | Explicit opt-in for sending complaint fields to an external AI provider; defaults to `false` |
+| `AI_REQUEST_TIMEOUT_SECONDS`, `AI_MAX_RETRIES` | Bounded provider request timeout and retry count |
 | `DOCUMENT_STORAGE_ROOT`, `storage_provider`, `ocr_provider`, `tts_provider`, `payment_provider`, `email_provider` | Storage and integration settings; configuration does not prove service readiness |
 
+Put provider credentials in the ignored `apps/api/.env`, not in `.env.example`. Do not enable external processing until institutional approval and privacy review are complete. Use synthetic complaint data in tests; the provider tests mock HTTP and do not call external services.
 Do not paste secrets into issues, pull requests, screenshots or logs. `.env.example` contains placeholders and local-only sample credentials; replace them for real environments.

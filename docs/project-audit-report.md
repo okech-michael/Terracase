@@ -14,6 +14,20 @@ The largest gaps are not merely provider credentials: several integrations have 
 
 **No complete product module was verified end-to-end.** The verified items below are working slices, not evidence that the full module is complete. Until the high-priority findings are fixed and validated, the system should be limited to controlled development/testing with non-production data.
 
+## Worktree follow-up
+
+The audit below is a historical snapshot of commit `56feaa32a1ace18cf664745c510360947dd2610f`. Subsequent local, uncommitted work has:
+
+- Removed internal notes from the complainant timeline and exposed only status/timestamp entries.
+- Added UUID parsing for registry complaint paths and user administration.
+- Exposed owned information-request details to complainants, enforced open-request/current-state checks on responses, and added multi-request selection to the portal.
+- Restricted finance endpoints to administrators. This is system-wide administrator access, not case-assignment-level scope.
+- Prevented new agreements or unaccepted-agreement consent after an ADR referral is completed.
+- Prevented combined demotion/deactivation of the last active administrator; corrected logout cookie deletion; revoked active sessions on password reset.
+- Added OpenAI and Gemini adapters behind an explicit external-processing approval flag, disabled by default.
+
+The current worktree passed 24 API tests, 5 frontend tests, frontend lint/typecheck and a production build. Provider tests use mocked HTTP only; no live provider call, production database test or full institutional workflow was performed. These changes have not been committed or deployed, and do not resolve all findings in the historical matrix.
+
 ## Scope and method
 
 Reviewed the master backend specification (sections 3–29), repository documentation, FastAPI routes/services/models/migrations/tests, Docker Compose and environment configuration, the committed frontend routes/components, generated OpenAPI, and current GitHub branch settings.

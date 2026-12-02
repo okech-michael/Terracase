@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.api.routes.auth import get_current_user
 from app.api.routes import cases as case_routes
 from app.api.routes import complaints as complaint_routes
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.main import app
 from app.models.base import RoleName
@@ -20,7 +21,10 @@ from app.models.models import (
     CaseStatus,
     Complaint,
     ComplaintCategory,
+    ComplaintInformationRequest,
+    ComplaintResponse,
     ComplaintStatus,
+    ComplaintStatusHistory,
     Document,
     FinancialObligation,
     SettlementAgreement,
@@ -145,6 +149,7 @@ async def test_case_assignment_is_exclusive_audited_and_access_scoped(db_session
 @pytest.mark.asyncio
 async def test_financial_transaction_is_idempotent_and_obligation_capped(db_session, api_client):
     client, set_user = api_client
+    admin = await make_user(db_session, RoleName.ADMIN)
     registry = await make_user(db_session, RoleName.REGISTRY_OFFICER)
     case = await make_case(db_session)
     obligation = FinancialObligation(
@@ -157,6 +162,8 @@ async def test_financial_transaction_is_idempotent_and_obligation_capped(db_sess
     db_session.add(obligation)
     await db_session.commit()
     set_user(registry)
+    assert (await client.get("/api/v1/finance/transactions")).status_code == 403
+    set_user(admin)
 
     payload = {
         "case_id": str(case.id),
@@ -269,6 +276,13 @@ async def test_adr_settlement_requires_both_parties_and_creates_obligation(db_se
     ))
     assert len(obligations) == 1
 
+    set_user(adr_officer)
+    additional_agreement = await client.post(
+        f"/api/v1/adr/referrals/{referral_id}/agreements",
+        json={"amount": "500.00", "currency": "KES", "terms": "An invalid second settlement offer."},
+    )
+    assert additional_agreement.status_code == 409
+
 
 @pytest.mark.asyncio
 async def test_complaint_amount_and_active_categories_are_exposed(db_session, api_client):
@@ -359,3 +373,159 @@ async def test_complaint_text_extraction_and_case_evidence_access(
     set_user(unassigned_investigator)
     denied = await client.get(f"/api/v1/cases/{case.id}/documents")
     assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_complainant_timeline_does_not_expose_internal_notes(db_session, api_client):
+    client, set_user = api_client
+    complainant = await make_user(db_session, RoleName.COMPLAINANT)
+    complaint = Complaint(
+        reference=f"ACC-{uuid4().hex[:12]}",
+        title="Timeline privacy",
+        description="A sufficiently detailed test complaint.",
+        category="service",
+        status=ComplaintStatus.SUBMITTED,
+        complainant_id=complainant.id,
+    )
+    db_session.add(complaint)
+    await db_session.flush()
+    db_session.add(ComplaintStatusHistory(
+        complaint_id=complaint.id,
+        from_status=None,
+        to_status="submitted",
+        note="CONFIDENTIAL STAFF NOTE",
+    ))
+    await db_session.commit()
+    set_user(complainant)
+
+    response = await client.get(f"/api/v1/complaints/{complaint.id}/timeline")
+
+    assert response.status_code == 200
+    assert "CONFIDENTIAL STAFF NOTE" not in response.text
+    assert "note" not in response.json()[0]
+
+
+@pytest.mark.asyncio
+async def test_registry_request_information_uses_uuid_path_parameter(db_session, api_client):
+    client, set_user = api_client
+    registry = await make_user(db_session, RoleName.REGISTRY_OFFICER)
+    complaint = Complaint(
+        reference=f"ACC-{uuid4().hex[:12]}",
+        title="UUID route",
+        description="A sufficiently detailed test complaint.",
+        category="service",
+        status=ComplaintStatus.SUBMITTED,
+        complainant_id=(await make_user(db_session, RoleName.COMPLAINANT)).id,
+    )
+    db_session.add(complaint)
+    await db_session.commit()
+    set_user(registry)
+
+    invalid_id = await client.post(
+        "/api/v1/registry/complaints/not-a-uuid/request-information",
+        json={"message": "Please provide the missing document.", "required_items": ["document"]},
+    )
+    valid_id = await client.post(
+        f"/api/v1/registry/complaints/{complaint.id}/request-information",
+        json={"message": "Please provide the missing document.", "required_items": ["document"]},
+    )
+
+    assert invalid_id.status_code == 422
+    assert valid_id.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_last_admin_cannot_be_demoted_and_deactivated_together(db_session, api_client):
+    client, set_user = api_client
+    admin = await make_user(db_session, RoleName.ADMIN)
+    admin_role_id = admin.role_id
+    await make_user(db_session, RoleName.COMPLAINANT)
+    await db_session.commit()
+    set_user(admin)
+
+    response = await client.patch(
+        f"/api/v1/auth/users/{admin.id}",
+        json={"role": RoleName.COMPLAINANT.value, "is_active": False},
+    )
+
+    assert response.status_code == 409
+    await db_session.refresh(admin)
+    assert admin.is_active is True
+    assert admin.role_id == admin_role_id
+
+
+@pytest.mark.asyncio
+async def test_logout_returns_refresh_cookie_deletion(db_session, api_client):
+    client, set_user = api_client
+    complainant = await make_user(db_session, RoleName.COMPLAINANT)
+    await db_session.commit()
+    set_user(complainant)
+    cookie_name = get_settings().auth_cookie_name
+    client.cookies.set(cookie_name, "test-refresh-token", path="/api/v1/auth")
+
+    response = await client.post("/api/v1/auth/logout")
+
+    assert response.status_code == 204
+    assert cookie_name in response.headers["set-cookie"]
+    assert "Max-Age=0" in response.headers["set-cookie"]
+
+
+@pytest.mark.asyncio
+async def test_information_responses_resolve_only_the_selected_open_request(db_session, api_client):
+    client, set_user = api_client
+    complainant = await make_user(db_session, RoleName.COMPLAINANT)
+    registry = await make_user(db_session, RoleName.REGISTRY_OFFICER)
+    complaint = Complaint(
+        reference=f"ACC-{uuid4().hex[:12]}",
+        title="Clarification request",
+        description="A sufficiently detailed test complaint.",
+        category="service",
+        status=ComplaintStatus.AWAITING_INFORMATION,
+        complainant_id=complainant.id,
+    )
+    db_session.add(complaint)
+    await db_session.flush()
+    requests = [
+        ComplaintInformationRequest(
+            complaint_id=complaint.id,
+            requested_by_id=registry.id,
+            message=f"Please provide requested detail {index}.",
+            required_items='["supporting document"]',
+        )
+        for index in (1, 2)
+    ]
+    db_session.add_all(requests)
+    await db_session.commit()
+    set_user(complainant)
+
+    details = await client.get(f"/api/v1/complaints/{complaint.id}")
+    missing_selection = await client.post(
+        f"/api/v1/complaints/{complaint.id}/responses",
+        json={"message": "Here is the requested additional detail."},
+    )
+    first_response = await client.post(
+        f"/api/v1/complaints/{complaint.id}/responses",
+        json={"request_id": str(requests[0].id), "message": "Here is the requested additional detail."},
+    )
+
+    assert details.status_code == 200
+    assert len(details.json()["information_requests"]) == 2
+    assert missing_selection.status_code == 422
+    assert first_response.status_code == 200
+    await db_session.refresh(complaint)
+    assert complaint.status == ComplaintStatus.AWAITING_INFORMATION
+    assert requests[0].resolved_at is not None
+    assert requests[1].resolved_at is None
+
+    second_response = await client.post(
+        f"/api/v1/complaints/{complaint.id}/responses",
+        json={"request_id": str(requests[1].id), "message": "Here is the other requested detail."},
+    )
+
+    assert second_response.status_code == 200
+    await db_session.refresh(complaint)
+    assert complaint.status == ComplaintStatus.REGISTRY_REVIEW
+    responses = list(await db_session.scalars(
+        select(ComplaintResponse).where(ComplaintResponse.complaint_id == complaint.id)
+    ))
+    assert {response.request_id for response in responses} == {item.id for item in requests}

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,11 @@ class Settings(BaseSettings):
     ai_provider: str = "none"
     ai_api_key: str | None = None
     ai_model: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.0-flash"
+    ai_external_processing_approved: bool = False
+    ai_request_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    ai_max_retries: int = Field(default=2, ge=0, le=5)
     document_storage_root: str = "var/documents"
     storage_provider: str = "local"
     ocr_provider: str = "none"

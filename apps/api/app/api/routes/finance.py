@@ -23,7 +23,7 @@ from app.models.models import (
 router = APIRouter(prefix="/finance", tags=["Financial reconciliation"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
-FINANCE_ROLES = {RoleName.ADMIN, RoleName.REGISTRY_OFFICER, RoleName.ADR_OFFICER}
+FINANCE_ROLES = {RoleName.ADMIN}
 
 
 class InstalmentCreate(BaseModel):

@@ -169,6 +169,8 @@ async def propose_agreement(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="ADR officer permissions required")
     if user.role.name == RoleName.ADR_OFFICER and referral.assigned_officer_id != user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Referral is not assigned to you")
+    if referral.status == "completed":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A completed ADR referral cannot accept new settlement agreements")
     if not payload.currency.isalpha() or payload.currency != payload.currency.upper():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Currency must be an uppercase ISO code")
     agreement = SettlementAgreement(
@@ -197,6 +199,8 @@ async def record_agreement_consent(
     referral = await db.scalar(
         select(ADRReferral).where(ADRReferral.id == agreement.referral_id).with_for_update()
     )
+    if referral.status == "completed" and agreement.status != "accepted":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A completed ADR referral cannot accept this agreement")
     case = await db.scalar(select(Case).where(Case.id == referral.case_id).with_for_update())
     complaint = await db.get(Complaint, case.complaint_id)
     if user.id == complaint.complainant_id:

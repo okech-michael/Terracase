@@ -168,7 +168,7 @@ export function FinancePage() {
         <div className="page-intro"><p>Manual financial records and reconciliation as returned by the backend. No payment provider is connected.</p></div>
         {error && <ErrorState message={error} />}
         {message && <div className="alert alert-success" role="status">{message}</div>}
-        <InlineNotice tone="warning">The finance API currently authorizes by broad staff role rather than case assignment. This workspace is therefore limited to administrators until the backend enforces record-level finance access. Recording a transaction does not charge a payer, verify a bank transfer, issue a receipt or trigger a provider callback.</InlineNotice>
+        <InlineNotice tone="warning">Financial records are restricted to administrators. Recording a transaction does not charge a payer, verify a bank transfer, issue a receipt or trigger a provider callback.</InlineNotice>
         <div className="split-layout">
           <Panel title="Recorded transactions" description="The API returns up to 500 raw records. No net balances or totals are calculated here.">
             {transactionsResource.loading ? <LoadingState label="Loading transactions" /> : transactionsResource.error ? <ErrorState message={transactionsResource.error} onRetry={transactionsResource.reload} /> : transactions.length === 0 ? <EmptyState title="No transactions recorded" description="Manual records accepted by the financial API will appear here." /> : (

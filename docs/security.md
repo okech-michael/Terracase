@@ -19,9 +19,24 @@ Do not use production or identifiable complaint data in local development, tests
 
 These controls are partial. Frontend guards are UX controls only; the backend must independently authorize every operation and record.
 
+## Follow-up changes in the current worktree
+
+The following changes have been tested locally but are not necessarily deployed:
+
+- The complainant timeline now returns status and timestamp only; staff notes are omitted.
+- Registry complaint path IDs and user-update IDs are parsed as UUIDs.
+- Complaint information requests are returned only to the owning complainant, and responses must target an open request while the complaint is awaiting information.
+- Finance endpoints are restricted to administrators; this is a system-wide admin role, not case-assignment-level authorization.
+- Completed ADR referrals reject new settlement agreements and consent for unaccepted agreements.
+- Combined demotion/deactivation of the last active administrator is rejected.
+- Logout returns the cookie-deletion header, and password reset revokes active sessions.
+- OpenAI and Gemini adapters are implemented behind `AI_EXTERNAL_PROCESSING_APPROVED=false` by default. Tests use mocked HTTP only; no live provider call was made.
+
+The reset-token delivery limitation, production-secret validation, distributed rate limiting, file-content scanning, background workers, audit completeness and explicit CSRF/origin protection remain unresolved.
+
 ## Audit findings requiring remediation
 
-The 1 December 2026 audit reports the following important unresolved risks in the reviewed source snapshot:
+The 1 December 2026 audit reports the following risks in the reviewed source snapshot; consult the follow-up section above for changes made afterward:
 
 1. **Confidentiality:** registry review notes can be exposed through the complainant timeline endpoint.
 2. **Authorization:** finance listing and reconciliation access is broader than case-level assignment.
@@ -40,7 +55,7 @@ Consult [the audit report](project-audit-report.md) for code evidence and valida
 
 ## Integration and AI safety
 
-Provider settings are not proof of integration. The audited implementation has no operational AI, OCR, TTS, email/SMS, payment processor, private cloud object storage or background worker. Only local UTF-8 plain-text extraction is available. Do not send real case material to an external provider until ACC approval, data-protection review, access controls, retention terms and a tested provider adapter are in place.
+The OpenAI and Gemini adapters are not proof of institutional approval or production readiness. External processing is disabled unless `AI_EXTERNAL_PROCESSING_APPROVED=true`; only synthetic complaint data has been used in mocked tests. Do not send real case material to an external provider until ACC approval, data-protection review, access controls and retention terms are in place. OCR, TTS, email/SMS delivery, payment processing, private cloud object storage and background workers are not operational.
 
 Clearly label AI drafts and extracted data, preserve source references where possible, and require authorized human review. AI must not make final institutional decisions.
 

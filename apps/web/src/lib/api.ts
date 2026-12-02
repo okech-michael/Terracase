@@ -49,6 +49,19 @@ export interface ComplaintSummary {
   case_reference: string | null;
 }
 
+export interface ComplaintInformationRequest {
+  id: string;
+  message: string;
+  required_items: string[];
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface ComplaintTimelineEntry {
+  to_status: string;
+  created_at: string;
+}
+
 export interface ComplaintDetail extends ComplaintSummary {
   description: string;
   advocate_law_firm: string | null;
@@ -59,6 +72,7 @@ export interface ComplaintDetail extends ComplaintSummary {
   preferred_communication: string | null;
   matter_reference: string | null;
   other_parties: string | null;
+  information_requests: ComplaintInformationRequest[];
 }
 
 export interface CaseSummary {

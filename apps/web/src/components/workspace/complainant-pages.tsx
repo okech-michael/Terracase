@@ -6,7 +6,7 @@ import { FormEvent, useMemo, useState, type ChangeEvent } from "react";
 import { ArrowLeft, ArrowUpRight, FilePlus2, FileText, Upload } from "lucide-react";
 import { DashboardShell } from "@/components/auth/dashboard-shell";
 import { ProtectedRoute } from "@/components/auth/protected-route";
-import type { ComplaintCategory, ComplaintDetail, ComplaintSummary } from "@/lib/api";
+import type { ComplaintCategory, ComplaintDetail, ComplaintSummary, ComplaintTimelineEntry } from "@/lib/api";
 import {
   EmptyState,
   ErrorState,
@@ -352,13 +352,18 @@ export function ComplainantComplaintDetailPage() {
   const { authorizedRequest } = useAuth();
   const complaintPath = `/api/v1/complaints/${params.id}`;
   const { data: complaint, loading, error, reload } = useApiResource<ComplaintDetail>(complaintPath);
+  const timeline = useApiResource<ComplaintTimelineEntry[]>(`${complaintPath}/timeline`);
   const assessment = useApiResource<Assessment | null>(`/api/v1/complaints/${params.id}/assessment`);
   const [file, setFile] = useState<File | null>(null);
   const [responseText, setResponseText] = useState("");
+  const [selectedRequestId, setSelectedRequestId] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploaded, setUploaded] = useState<UploadedDocument[]>([]);
+  const openInformationRequests = complaint?.information_requests.filter((item) => !item.resolved_at) ?? [];
+  const selectedInformationRequest = openInformationRequests.find((item) => item.id === selectedRequestId)
+    ?? openInformationRequests[0];
 
   async function uploadFile(event: FormEvent) {
     event.preventDefault();
@@ -397,7 +402,10 @@ export function ComplainantComplaintDetailPage() {
     try {
       await authorizedRequest<{ id: string }>(`/api/v1/complaints/${complaint.id}/responses`, {
         method: "POST",
-        body: JSON.stringify({ message: responseText }),
+        body: JSON.stringify({
+          request_id: selectedInformationRequest?.id,
+          message: responseText,
+        }),
       });
       setResponseText("");
       setActionMessage("Your response was recorded by TerraCase.");
@@ -441,12 +449,21 @@ export function ComplainantComplaintDetailPage() {
                     <div><dt>Last updated</dt><dd>{formatDate(complaint.updated_at)}</dd></div>
                   </dl>
                 </Panel>
-                <Panel title="Current progress" description="The API does not provide a public-safe event history for complainants.">
+                <Panel title="Current progress" description="Status changes are shown without internal staff notes.">
                   <div className="progress-current">
                     <StatusBadge status={complaint.status} />
                     <span>Current recorded status</span>
                   </div>
-                  <p className="muted-copy">Detailed status history is unavailable in the current API. Internal notes are not requested or shown here.</p>
+                  {timeline.loading ? <LoadingState label="Loading status history" /> : timeline.error ? <ErrorState message={timeline.error} onRetry={timeline.reload} /> : !timeline.data?.length ? (
+                    <p className="muted-copy">No status changes have been recorded yet.</p>
+                  ) : (
+                    <div className="activity-list">{timeline.data.map((item, index) => (
+                      <div className="activity-row" key={`${item.created_at}-${index}`}>
+                        <span><StatusBadge status={item.to_status} /></span>
+                        <small>{formatDate(item.created_at)}</small>
+                      </div>
+                    ))}</div>
+                  )}
                 </Panel>
                 <Panel title="Automated assessment" description="Assessment availability depends on an external provider that is not operational yet.">
                   {assessment.loading ? <LoadingState label="Checking assessment" /> : assessment.error ? <ErrorState message={assessment.error} onRetry={assessment.reload} /> : assessment.data ? (
@@ -458,12 +475,27 @@ export function ComplainantComplaintDetailPage() {
               </div>
               <div className="content-stack">
                 {complaint.status === "awaiting_information" && (
-                  <Panel title="Respond to an information request" description="The current API does not expose the registry's request text to complainants.">
-                    <InlineNotice tone="warning">You can submit a written response, but the request details are not available in this portal yet. Contact the registry if you need the exact information requested.</InlineNotice>
-                    <form onSubmit={sendResponse}>
-                      <div className="field"><label htmlFor="complaint-response">Your response</label><textarea id="complaint-response" minLength={10} maxLength={5000} required rows={6} value={responseText} onChange={(event) => setResponseText(event.target.value)} /></div>
-                      <button className="button button-primary" type="submit" disabled={busy || responseText.trim().length < 10}>{busy ? "Submitting…" : "Submit response"}</button>
-                    </form>
+                  <Panel title="Respond to an information request" description="Reply to an open request from the registry.">
+                    {openInformationRequests.length === 0 ? <InlineNotice tone="warning">There are no open information requests for this complaint.</InlineNotice> : (
+                      <>
+                        {openInformationRequests.length > 1 && <div className="field">
+                          <label htmlFor="information-request">Request being answered</label>
+                          <select id="information-request" value={selectedInformationRequest?.id ?? ""} onChange={(event) => setSelectedRequestId(event.target.value)}>
+                            {openInformationRequests.map((item) => <option value={item.id} key={item.id}>{formatDate(item.created_at)} — {item.message.slice(0, 80)}</option>)}
+                          </select>
+                        </div>}
+                        {selectedInformationRequest && <div className="detail-list">
+                          <p>{selectedInformationRequest.message}</p>
+                          {selectedInformationRequest.required_items.length > 0 && <ul>
+                            {selectedInformationRequest.required_items.map((item) => <li key={item}>{item}</li>)}
+                          </ul>}
+                        </div>}
+                        <form onSubmit={sendResponse}>
+                          <div className="field"><label htmlFor="complaint-response">Your response</label><textarea id="complaint-response" minLength={10} maxLength={5000} required rows={6} value={responseText} onChange={(event) => setResponseText(event.target.value)} /></div>
+                          <button className="button button-primary" type="submit" disabled={busy || responseText.trim().length < 10 || !selectedInformationRequest}>{busy ? "Submitting…" : "Submit response"}</button>
+                        </form>
+                      </>
+                    )}
                   </Panel>
                 )}
                 <Panel title="Supporting documents" description="The backend accepts files but does not provide a complainant document-list endpoint yet.">

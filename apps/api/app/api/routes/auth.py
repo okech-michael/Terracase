@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from jose import JWTError, jwt
@@ -201,7 +202,8 @@ async def logout(request: Request, response: Response, user: Annotated[User, Dep
     await record_audit(db, "logout", user.id, request, str(user.id))
     await db.commit()
     response.delete_cookie(settings.auth_cookie_name, path="/api/v1/auth")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
 
 
 @router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
@@ -249,6 +251,14 @@ async def reset_password(payload: ResetPasswordRequest, request: Request, db: As
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link is invalid or expired")
     user.password_hash = hash_password(payload.new_password)
     reset.used_at = datetime.now(timezone.utc)
+    sessions = await db.scalars(
+        select(AuthSession).where(
+            AuthSession.user_id == user.id,
+            AuthSession.revoked_at.is_(None),
+        )
+    )
+    for session in sessions:
+        session.revoked_at = datetime.now(timezone.utc)
     await record_audit(db, "password_reset_completed", user.id, request, str(user.id))
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -265,30 +275,44 @@ async def list_users(db: AsyncSession = Depends(get_db), admin: User = Depends(r
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
-async def update_user(user_id: str, payload: UpdateUserRequest, request: Request, db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+async def update_user(user_id: UUID, payload: UpdateUserRequest, request: Request, db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+    active_admins = (
+        await db.scalars(
+            select(User)
+            .join(Role)
+            .where(Role.name == RoleName.ADMIN, User.is_active.is_(True))
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
     user = await db.scalar(select(User).options(selectinload(User.role)).where(User.id == user_id))
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    target_role_name = user.role.name
+    if payload.role is not None:
+        try:
+            target_role_name = RoleName(payload.role)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role") from exc
+    target_is_active = payload.is_active if payload.is_active is not None else user.is_active
+    removes_active_admin = (
+        user.role.name == RoleName.ADMIN
+        and user.is_active
+        and (target_role_name != RoleName.ADMIN or not target_is_active)
+    )
+    if removes_active_admin:
+        if len(active_admins) <= 1:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The last active administrator cannot be demoted or deactivated")
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
     if payload.role is not None:
-        try:
-            role_name = RoleName(payload.role)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role") from exc
-        role = await db.scalar(select(Role).where(Role.name == role_name))
+        role = await db.scalar(select(Role).where(Role.name == target_role_name))
         if not role:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Role unavailable")
         user.role_id = role.id
         await db.refresh(user, attribute_names=["role"])
         await record_audit(db, "role_assigned", admin.id, request, str(user.id))
     if payload.is_active is not None:
-        if not payload.is_active and user.role.name == RoleName.ADMIN:
-            active_admins = await db.scalar(
-                select(func.count(User.id)).join(Role).where(Role.name == RoleName.ADMIN, User.is_active.is_(True))
-            )
-            if active_admins <= 1:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The last active administrator cannot be deactivated")
         user.is_active = payload.is_active
         await record_audit(db, "account_activated" if payload.is_active else "account_deactivated", admin.id, request, str(user.id))
     await db.commit()

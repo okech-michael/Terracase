@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 from pydantic import BaseModel, Field
 
 
@@ -41,6 +42,14 @@ class ComplaintResponse(BaseModel):
     case_reference: str | None = None
 
 
+class InformationRequestResponse(BaseModel):
+    id: UUID
+    message: str
+    required_items: list[str]
+    resolved_at: datetime | None
+    created_at: datetime
+
+
 class ComplaintDetail(ComplaintResponse):
     description: str
     advocate_law_firm: str | None
@@ -51,6 +60,7 @@ class ComplaintDetail(ComplaintResponse):
     preferred_communication: str | None
     matter_reference: str | None
     other_parties: str | None
+    information_requests: list[InformationRequestResponse] = Field(default_factory=list)
 
 
 class AssessmentResponse(BaseModel):
@@ -75,7 +85,7 @@ class InformationRequestCreate(BaseModel):
 
 
 class ComplaintResponseCreate(BaseModel):
-    request_id: str | None = None
+    request_id: UUID | None = None
     message: str = Field(min_length=10, max_length=5000)
 
 

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import json
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -68,7 +69,7 @@ async def list_complaints(
     ]
 
 
-async def get_complaint_for_registry(complaint_id: str, db: AsyncSession) -> Complaint:
+async def get_complaint_for_registry(complaint_id: UUID, db: AsyncSession) -> Complaint:
     result = await db.execute(
         select(Complaint).options(
             selectinload(Complaint.complainant),
@@ -88,7 +89,7 @@ async def get_complaint_for_registry(complaint_id: str, db: AsyncSession) -> Com
 
 @router.get("/complaints/{complaint_id}")
 async def registry_complaint_detail(
-    complaint_id: str,
+    complaint_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -172,7 +173,7 @@ async def registry_complaint_detail(
 
 @router.post("/complaints/{complaint_id}/request-information")
 async def request_information(
-    complaint_id: str,
+    complaint_id: UUID,
     payload: InformationRequestCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -210,7 +211,7 @@ async def request_information(
 
 @router.post("/complaints/{complaint_id}/review")
 async def review_complaint(
-    complaint_id: str,
+    complaint_id: UUID,
     payload: ReviewRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -243,7 +244,7 @@ async def review_complaint(
 
 @router.post("/complaints/{complaint_id}/register-case", response_model=CaseResponse)
 async def register_case(
-    complaint_id: str,
+    complaint_id: UUID,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
