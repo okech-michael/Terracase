@@ -31,7 +31,6 @@ const roles: UserRole[] = [
 export function AdminUsersPage() {
   const { user, authorizedRequest } = useAuth();
   const [search, setSearch] = useState("");
-  const [submittedSearch, setSubmittedSearch] = useState("");
   const [editing, setEditing] = useState<UserProfile | null>(null);
   const [name, setName] = useState("");
   const [role, setRole] = useState<UserRole>("complainant");
@@ -39,10 +38,12 @@ export function AdminUsersPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const path = `/api/v1/auth/users${submittedSearch ? `?search=${encodeURIComponent(submittedSearch)}` : ""}`;
-  const usersResource = useApiResource<UserProfile[]>(path);
-  const users = usersResource.data ?? [];
-  const activeAdminCount = users.filter((item) => item.role === "admin" && item.is_active).length;
+  const usersResource = useApiResource<UserProfile[]>("/api/v1/auth/users");
+  const allUsers = usersResource.data ?? [];
+  const users = allUsers.filter((item) =>
+    `${item.name} ${item.email}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const activeAdminCount = allUsers.filter((item) => item.role === "admin" && item.is_active).length;
 
   function startEdit(item: UserProfile) {
     setEditing(item);
@@ -95,11 +96,11 @@ export function AdminUsersPage() {
         {error && <ErrorState message={error} />}
         {message && <div className="alert alert-success" role="status">{message}</div>}
         <div className="split-layout">
-          <Panel title="Accounts" description={`${users.length} accounts returned`}>
-            <form className="toolbar" onSubmit={(event) => { event.preventDefault(); setSubmittedSearch(search.trim()); }}>
+          <Panel title="Accounts" description={`${users.length} matching accounts`}>
+            <form className="toolbar" onSubmit={(event) => event.preventDefault()}>
               <div className="search-control"><Search size={15} aria-hidden="true" /><input aria-label="Search users" placeholder="Search name or email" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
-              <button className="button button-secondary" type="submit">Search</button>
             </form>
+            <InlineNotice tone="info">The current API supports account updates, but not account creation, profile editing by users, or password-reset delivery.</InlineNotice>
             {usersResource.loading ? <LoadingState label="Loading accounts" /> : usersResource.error ? <ErrorState message={usersResource.error} onRetry={usersResource.reload} /> : users.length === 0 ? <EmptyState title="No users found" description="Try another search." /> : (
               <div className="table-wrap"><table className="data-table">
                 <thead><tr><th>User</th><th>Role</th><th>Account</th><th /></tr></thead>

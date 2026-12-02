@@ -20,6 +20,7 @@ import {
 } from "./ui";
 import { useApiResource } from "./use-api-resource";
 import { useAuth } from "@/components/auth/auth-provider";
+import { getComplaintStepError } from "@/lib/complaint-form-validation.mjs";
 
 const uploadAccept = ".pdf,.jpg,.jpeg,.png,.txt,.docx";
 const maximumUploadBytes = 10 * 1024 * 1024;
@@ -145,19 +146,10 @@ export function NewComplainantComplaintPage() {
 
   function continueForm() {
     setError("");
-    if (step === 0 && form.category.length === 0) {
-      setError("Choose a complaint category to continue.");
+    const validationError = getComplaintStepError(step, form);
+    if (validationError) {
+      setError(validationError);
       return;
-    }
-    if (step === 1) {
-      if (form.title.trim().length < 5) {
-        setError("The subject must be at least 5 characters.");
-        return;
-      }
-      if (form.description.trim().length < 30) {
-        setError("Please provide at least 30 characters describing the complaint.");
-        return;
-      }
     }
     setStep((current) => current + 1);
   }
@@ -196,7 +188,7 @@ export function NewComplainantComplaintPage() {
       setError("Confirm the declaration and privacy acknowledgement before submitting.");
       return;
     }
-    if (!form.title.trim() || !form.category || form.description.trim().length < 30) {
+    if (getComplaintStepError(1, form)) {
       setError("Complete the required complaint details before submitting.");
       setStep(1);
       return;

@@ -1,25 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState, type FormEvent } from "react";
 import { ArrowLeft, LockKeyhole } from "lucide-react";
 import { PasswordInput } from "@/components/auth/auth-card";
 import { ErrorState, InlineNotice } from "@/components/workspace/ui";
 import { apiRequest } from "@/lib/api";
 
-export default function ResetPasswordPage() {
+function ResetPasswordForm() {
   const router = useRouter();
-  const [token, setToken] = useState("");
+  const searchParams = useSearchParams();
+  const [token, setToken] = useState(() => searchParams.get("token") ?? "");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    const tokenFromUrl = new URLSearchParams(window.location.search).get("token");
-    if (tokenFromUrl) setToken(tokenFromUrl);
-  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -63,5 +59,13 @@ export default function ResetPasswordPage() {
         <div className="auth-links"><span>Already have access?</span><Link href="/login">Sign in</Link></div>
       </form>
     </main>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense fallback={<main className="auth-shell"><p role="status">Loading password reset form…</p></main>}>
+      <ResetPasswordForm />
+    </Suspense>
   );
 }

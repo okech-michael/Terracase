@@ -201,7 +201,7 @@ export function InvestigatorDashboard() {
   const { data, loading, error, reload } = useApiResource<CaseSummary[]>("/api/v1/cases");
   const cases = data ?? [];
   const active = cases.filter((item) => ["assigned", "investigation"].includes(item.status)).length;
-  const awaiting = cases.filter((item) => item.deadline && new Date(item.deadline).getTime() < Date.now() && !["resolved", "closed"].includes(item.status)).length;
+  const withDeadlines = cases.filter((item) => item.deadline).length;
 
   return (
     <DashboardShell title="Investigation overview">
@@ -209,7 +209,7 @@ export function InvestigatorDashboard() {
       <div className="stat-grid">
         <StatCard label="Assigned cases" value={loading || error ? "—" : cases.length} icon={<BriefcaseBusiness size={16} />} />
         <StatCard label="Active investigations" value={loading || error ? "—" : active} icon={<ActivityIcon />} />
-        <StatCard label="Past deadline" value={loading || error ? "—" : awaiting} detail="Based on case deadlines returned by the API" icon={<Clock3 size={16} />} />
+        <StatCard label="Cases with deadlines" value={loading || error ? "—" : withDeadlines} detail="Based on deadlines returned by the API" icon={<Clock3 size={16} />} />
         <StatCard label="Resolved" value={loading || error ? "—" : cases.filter((item) => item.status === "resolved").length} icon={<FileCheck2 size={16} />} />
       </div>
       <Panel title="My assigned cases" description="Case access is enforced by the API for each request.">

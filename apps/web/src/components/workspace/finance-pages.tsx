@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { CircleDollarSign } from "lucide-react";
 import { DashboardShell } from "@/components/auth/dashboard-shell";
 import { ProtectedRoute } from "@/components/auth/protected-route";
@@ -45,11 +45,12 @@ type Transaction = {
 export function FinancePage() {
   const { authorizedRequest } = useAuth();
   const casesResource = useApiResource<CaseSummary[]>("/api/v1/cases");
-  const transactionsResource = useApiResource<Transaction[]>("/api/v1/finance/transactions");
   const [selectedCase, setSelectedCase] = useState("");
-  const obligationsResource = useApiResource<Obligation[]>(
-    selectedCase ? `/api/v1/finance/cases/${selectedCase}/obligations` : null,
-  );
+  const caseRows = casesResource.data ?? [];
+  const activeCaseId = caseRows.some((item) => item.id === selectedCase)
+    ? selectedCase
+    : caseRows[0]?.id ?? "";
+  const transactionsResource = useApiResource<Transaction[]>("/api/v1/finance/transactions");
   const [selectedObligation, setSelectedObligation] = useState("");
   const [transactionReference, setTransactionReference] = useState("");
   const [transactionAmount, setTransactionAmount] = useState("");
@@ -66,23 +67,13 @@ export function FinancePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-
-  useEffect(() => {
-    if (!selectedCase && casesResource.data?.length) {
-      setSelectedCase(casesResource.data[0].id);
-    }
-  }, [casesResource.data, selectedCase]);
-
-  useEffect(() => {
-    if (selectedObligation && obligationsResource.data) {
-      const current = obligationsResource.data.find((item) => item.id === selectedObligation);
-      if (current) setCurrency(current.currency);
-    }
-  }, [obligationsResource.data, selectedObligation]);
+  const obligationsResource = useApiResource<Obligation[]>(
+    activeCaseId ? `/api/v1/finance/cases/${activeCaseId}/obligations` : null,
+  );
 
   async function submitTransaction(event: FormEvent) {
     event.preventDefault();
-    if (!selectedCase || !transactionAt) return;
+    if (!activeCaseId || !transactionAt) return;
     if (!window.confirm(`Record ${currency} ${transactionAmount} as a manual transaction? This does not process a payment.`)) return;
     setBusy(true);
     setError("");
@@ -91,7 +82,7 @@ export function FinancePage() {
       const result = await authorizedRequest<{ id: string; status: string; replayed: boolean }>("/api/v1/finance/transactions", {
         method: "POST",
         body: JSON.stringify({
-          case_id: selectedCase,
+          case_id: activeCaseId,
           obligation_id: selectedObligation || null,
           transaction_reference: transactionReference,
           amount: transactionAmount,
@@ -169,27 +160,19 @@ export function FinancePage() {
     }
   }
 
-  const caseRows = casesResource.data ?? [];
   const obligations = obligationsResource.data ?? [];
   const transactions = transactionsResource.data ?? [];
-  const groupedTotals = transactions.reduce<Map<string, number>>((totals, transaction) => {
-    const key = `${transaction.currency} · ${transaction.status}`;
-    totals.set(key, (totals.get(key) ?? 0) + Number(transaction.amount));
-    return totals;
-  }, new Map());
-
   return (
-    <ProtectedRoute role={["admin", "registry_officer", "adr_officer"]}>
+    <ProtectedRoute role="admin">
       <DashboardShell title="Financial records">
         <div className="page-intro"><p>Manual financial records and reconciliation as returned by the backend. No payment provider is connected.</p></div>
         {error && <ErrorState message={error} />}
         {message && <div className="alert alert-success" role="status">{message}</div>}
-        <InlineNotice tone="warning">Recording a transaction does not charge a payer, verify a bank transfer, issue a receipt or trigger a provider callback. Treat values as manual records until payment integration is implemented.</InlineNotice>
+        <InlineNotice tone="warning">The finance API currently authorizes by broad staff role rather than case assignment. This workspace is therefore limited to administrators until the backend enforces record-level finance access. Recording a transaction does not charge a payer, verify a bank transfer, issue a receipt or trigger a provider callback.</InlineNotice>
         <div className="split-layout">
-          <Panel title="Recorded transactions" description="The API returns up to 500 records. Amounts are grouped by their stated currency.">
+          <Panel title="Recorded transactions" description="The API returns up to 500 raw records. No net balances or totals are calculated here.">
             {transactionsResource.loading ? <LoadingState label="Loading transactions" /> : transactionsResource.error ? <ErrorState message={transactionsResource.error} onRetry={transactionsResource.reload} /> : transactions.length === 0 ? <EmptyState title="No transactions recorded" description="Manual records accepted by the financial API will appear here." /> : (
               <>
-                <div className="summary-chips">{Array.from(groupedTotals.entries()).map(([label, amount]) => <span className="summary-chip" key={label}>{label}: {amount.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>)}</div>
                 <div className="table-wrap"><table className="data-table">
                   <thead><tr><th>Reference</th><th>Amount</th><th>Type / channel</th><th>Status</th><th>Date</th><th /></tr></thead>
                   <tbody>{transactions.map((item) => <tr key={item.id}>
@@ -206,8 +189,8 @@ export function FinancePage() {
             <Panel title="Record manual transaction">
               {casesResource.error && <ErrorState message={casesResource.error} onRetry={casesResource.reload} />}
               <form onSubmit={submitTransaction}>
-                <div className="field"><label htmlFor="finance-case">Case</label><select id="finance-case" required value={selectedCase} onChange={(event) => { setSelectedCase(event.target.value); setSelectedObligation(""); }}><option value="">Select a case</option>{caseRows.map((item) => <option value={item.id} key={item.id}>{item.reference} · {item.category}</option>)}</select></div>
-                <div className="field"><label htmlFor="finance-obligation">Obligation (optional)</label><select id="finance-obligation" value={selectedObligation} onChange={(event) => setSelectedObligation(event.target.value)} disabled={!selectedCase || obligationsResource.loading}><option value="">Not linked to an obligation</option>{obligations.map((item) => <option value={item.id} key={item.id}>{formatCurrency(item.remaining, item.currency)} remaining</option>)}</select></div>
+                <div className="field"><label htmlFor="finance-case">Case</label><select id="finance-case" required value={activeCaseId} onChange={(event) => { setSelectedCase(event.target.value); setSelectedObligation(""); setCurrency("KES"); }}><option value="">Select a case</option>{caseRows.map((item) => <option value={item.id} key={item.id}>{item.reference} · {item.category}</option>)}</select></div>
+                <div className="field"><label htmlFor="finance-obligation">Obligation (optional)</label><select id="finance-obligation" value={selectedObligation} onChange={(event) => { const obligationId = event.target.value; setSelectedObligation(obligationId); const obligation = obligations.find((item) => item.id === obligationId); if (obligation) setCurrency(obligation.currency); }} disabled={!activeCaseId || obligationsResource.loading}><option value="">Not linked to an obligation</option>{obligations.map((item) => <option value={item.id} key={item.id}>{formatCurrency(item.remaining, item.currency)} remaining</option>)}</select></div>
                 {obligationsResource.error && <ErrorState message={obligationsResource.error} onRetry={obligationsResource.reload} />}
                 <div className="form-grid">
                   <div className="field"><label htmlFor="transaction-reference">Transaction reference</label><input id="transaction-reference" maxLength={120} required value={transactionReference} onChange={(event) => setTransactionReference(event.target.value)} /></div>
@@ -217,17 +200,17 @@ export function FinancePage() {
                   <div className="field field-span"><label htmlFor="transaction-date">Transaction date and time</label><input id="transaction-date" type="datetime-local" required value={transactionAt} onChange={(event) => setTransactionAt(event.target.value)} /></div>
                 </div>
                 <div className="field"><label htmlFor="transaction-notes">Notes</label><textarea id="transaction-notes" maxLength={5000} rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
-                <button className="button button-primary" type="submit" disabled={busy || casesResource.loading || !selectedCase}>{busy ? "Saving…" : "Record transaction"}</button>
+                <button className="button button-primary" type="submit" disabled={busy || casesResource.loading || !activeCaseId}>{busy ? "Saving…" : "Record transaction"}</button>
               </form>
             </Panel>
           </div>
         </div>
         <Panel title="Financial obligations" description="Obligations and paid/remaining amounts returned for the selected case.">
-          <div className="field case-selector"><label htmlFor="obligation-case">Case</label><select id="obligation-case" value={selectedCase} onChange={(event) => { setSelectedCase(event.target.value); setSelectedObligation(""); }}><option value="">Select a case</option>{caseRows.map((item) => <option value={item.id} key={item.id}>{item.reference}</option>)}</select></div>
+          <div className="field case-selector"><label htmlFor="obligation-case">Case</label><select id="obligation-case" value={activeCaseId} onChange={(event) => { setSelectedCase(event.target.value); setSelectedObligation(""); setCurrency("KES"); }}><option value="">Select a case</option>{caseRows.map((item) => <option value={item.id} key={item.id}>{item.reference}</option>)}</select></div>
           {obligationsResource.loading ? <LoadingState label="Loading obligations" /> : obligationsResource.error ? <ErrorState message={obligationsResource.error} onRetry={obligationsResource.reload} /> : obligations.length === 0 ? <EmptyState title="No obligations for this case" description="Accepted ADR agreements may create obligations. No obligation records are returned for the selected case." /> : (
             <div className="table-wrap"><table className="data-table">
               <thead><tr><th>Obligation</th><th>Agreed</th><th>Recorded paid</th><th>Remaining</th><th>Status</th></tr></thead>
-              <tbody>{obligations.map((item) => <tr key={item.id}><td><button className="link-inline plain-link" type="button" onClick={() => setSelectedObligation(item.id)}>{item.id.slice(0, 12)}</button></td><td>{formatCurrency(item.amount, item.currency)}</td><td>{formatCurrency(item.paid, item.currency)}</td><td>{formatCurrency(item.remaining, item.currency)}</td><td><StatusBadge status={item.status} /></td></tr>)}</tbody>
+              <tbody>{obligations.map((item) => <tr key={item.id}><td><button className="link-inline plain-link" type="button" onClick={() => { setSelectedObligation(item.id); setCurrency(item.currency); }}>{item.id.slice(0, 12)}</button></td><td>{formatCurrency(item.amount, item.currency)}</td><td>{formatCurrency(item.paid, item.currency)}</td><td>{formatCurrency(item.remaining, item.currency)}</td><td><StatusBadge status={item.status} /></td></tr>)}</tbody>
             </table></div>
           )}
         </Panel>
