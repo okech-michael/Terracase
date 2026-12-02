@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { FormEvent, useMemo, useState, type ChangeEvent } from "react";
+import { FormEvent, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { ArrowLeft, ArrowUpRight, FilePlus2, FileText, Upload } from "lucide-react";
 import { DashboardShell } from "@/components/auth/dashboard-shell";
 import { ProtectedRoute } from "@/components/auth/protected-route";
@@ -297,8 +297,8 @@ export function NewComplainantComplaintPage() {
             {step === 2 && (
               <>
                 <h2 className="form-section-title">Supporting documents</h2>
-                <p className="form-section-copy">Upload evidence you want the registry to consider. Files are stored by the backend and may remain unprocessed until OCR is available.</p>
-                <InlineNotice tone="warning">Documents are subject to the backend’s file checks. Automated malware scanning and OCR are not operational.</InlineNotice>
+                <p className="form-section-copy">Upload evidence you want the registry to consider. Files are stored locally and queued for text extraction; images and scanned PDFs use local Tesseract OCR.</p>
+                <InlineNotice tone="warning">Automated malware scanning is not configured. Extraction errors are shown in your document list.</InlineNotice>
                 <div className="field">
                   <label htmlFor="supporting-documents">Choose files</label>
                   <input id="supporting-documents" type="file" accept={uploadAccept} multiple onChange={selectFiles} />
@@ -345,6 +345,10 @@ type UploadedDocument = {
   id: string;
   file_name: string;
   processing_status: string;
+  extraction_status: string;
+  processing_error: string | null;
+  character_count: number | null;
+  uploaded_at: string;
 };
 
 export function ComplainantComplaintDetailPage() {
@@ -354,16 +358,23 @@ export function ComplainantComplaintDetailPage() {
   const { data: complaint, loading, error, reload } = useApiResource<ComplaintDetail>(complaintPath);
   const timeline = useApiResource<ComplaintTimelineEntry[]>(`${complaintPath}/timeline`);
   const assessment = useApiResource<Assessment | null>(`/api/v1/complaints/${params.id}/assessment`);
+  const documentsResource = useApiResource<UploadedDocument[]>(`${complaintPath}/documents`);
   const [file, setFile] = useState<File | null>(null);
   const [responseText, setResponseText] = useState("");
   const [selectedRequestId, setSelectedRequestId] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [uploaded, setUploaded] = useState<UploadedDocument[]>([]);
+  const [extractedText, setExtractedText] = useState<{ id: string; text: string } | null>(null);
   const openInformationRequests = complaint?.information_requests.filter((item) => !item.resolved_at) ?? [];
   const selectedInformationRequest = openInformationRequests.find((item) => item.id === selectedRequestId)
     ?? openInformationRequests[0];
+
+  useEffect(() => {
+    if (!documentsResource.data?.some((item) => ["queued", "processing"].includes(item.extraction_status))) return;
+    const timer = window.setTimeout(documentsResource.reload, 1500);
+    return () => window.clearTimeout(timer);
+  }, [documentsResource.data, documentsResource.reload]);
 
   async function uploadFile(event: FormEvent) {
     event.preventDefault();
@@ -383,11 +394,38 @@ export function ComplainantComplaintDetailPage() {
         `/api/v1/complaints/${complaint.id}/documents?document_type=${encodeURIComponent("Additional supporting document")}`,
         { method: "POST", body },
       );
-      setUploaded((items) => [document, ...items]);
+      documentsResource.reload();
       setFile(null);
-      setActionMessage("The document was accepted by the API. Its processing status is shown below.");
+      setActionMessage(`The document was accepted and queued for text extraction (${document.processing_status}).`);
     } catch (caught) {
       setActionError(caught instanceof Error ? caught.message : "The document could not be uploaded.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function viewExtractedText(documentId: string) {
+    setActionError("");
+    try {
+      const result = await authorizedRequest<{ document_id: string; text: string }>(
+        `${complaintPath}/documents/${documentId}/text`,
+      );
+      setExtractedText({ id: documentId, text: result.text });
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : "Extracted text could not be loaded.");
+    }
+  }
+
+  async function retryExtraction(documentId: string) {
+    setBusy(true);
+    setActionError("");
+    setActionMessage("");
+    try {
+      await authorizedRequest(`${complaintPath}/documents/${documentId}/extract`, { method: "POST" });
+      documentsResource.reload();
+      setActionMessage("Text extraction was queued again.");
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : "Text extraction could not be queued.");
     } finally {
       setBusy(false);
     }
@@ -465,12 +503,12 @@ export function ComplainantComplaintDetailPage() {
                     ))}</div>
                   )}
                 </Panel>
-                <Panel title="Automated assessment" description="Assessment availability depends on an external provider that is not operational yet.">
+                <Panel title="Automated assessment" description="External assessment requires explicit approval before complaint details are sent to an AI provider.">
                   {assessment.loading ? <LoadingState label="Checking assessment" /> : assessment.error ? <ErrorState message={assessment.error} onRetry={assessment.reload} /> : assessment.data ? (
                     assessment.data.provider === "unconfigured" || assessment.data.status === "pending" ? (
                       <InlineNotice tone="warning">An assessment record exists, but automated AI review is pending or unavailable. It is not a decision on your complaint.</InlineNotice>
                     ) : <><StatusBadge status={assessment.data.status} /><p>{assessment.data.explanation}</p></>
-                  ) : <EmptyState title="No assessment record" description="The current API does not automatically reassess complaints in the background." />}
+                  ) : <EmptyState title="No assessment record" description="An assessment can be requested when an external provider is configured and processing has been approved." />}
                 </Panel>
               </div>
               <div className="content-stack">
@@ -498,12 +536,21 @@ export function ComplainantComplaintDetailPage() {
                     )}
                   </Panel>
                 )}
-                <Panel title="Supporting documents" description="The backend accepts files but does not provide a complainant document-list endpoint yet.">
+                <Panel title="Supporting documents" description="Uploaded files are stored locally and extracted by the background worker.">
                   <form onSubmit={uploadFile}>
                     <div className="field"><label htmlFor="additional-document">Upload a document</label><input id="additional-document" type="file" accept={uploadAccept} required onChange={(event) => setFile(event.target.files?.[0] ?? null)} /><small className="field-hint">PDF, JPEG, PNG, TXT or DOCX; up to 10 MB.</small></div>
                     <button className="button button-secondary" type="submit" disabled={busy || !file}><Upload size={15} /> {busy ? "Uploading…" : "Upload document"}</button>
                   </form>
-                  {uploaded.length > 0 && <div className="file-list">{uploaded.map((item) => <div className="file-row" key={item.id}><span className="file-row-main"><FileText size={16} /><span><strong>{item.file_name}</strong><small>Processing: {humanize(item.processing_status)}</small></span></span></div>)}</div>}
+                  {documentsResource.loading ? <LoadingState label="Loading your documents" /> : documentsResource.error ? <ErrorState message={documentsResource.error} onRetry={documentsResource.reload} /> : !documentsResource.data?.length ? <EmptyState title="No documents attached" description="Files uploaded for this complaint will appear here." /> : (
+                    <div className="file-list">{documentsResource.data.map((item) => (
+                      <div className="file-row" key={item.id}>
+                        <span className="file-row-main"><FileText size={16} /><span><strong>{item.file_name}</strong><small>{formatDate(item.uploaded_at)} · {humanize(item.processing_status)} · extraction {humanize(item.extraction_status)}</small>{item.character_count !== null && <small>{item.character_count.toLocaleString()} extracted characters</small>}</span></span>
+                        {item.extraction_status === "completed" ? <button className="text-button" type="button" onClick={() => viewExtractedText(item.id)}>View text</button> : item.extraction_status === "failed" ? <button className="text-button" type="button" disabled={busy} onClick={() => retryExtraction(item.id)}>Retry extraction</button> : null}
+                        {item.processing_error && <small className="field-hint">{item.processing_error}</small>}
+                      </div>
+                    ))}</div>
+                  )}
+                  {extractedText && <pre className="briefing-item preserve-lines">{extractedText.text || "No text could be extracted from this document."}</pre>}
                 </Panel>
                 <Panel title="Confidentiality">
                   <p className="muted-copy">Only information returned for your account is shown. Registry review notes and investigator materials are excluded from this page.</p>

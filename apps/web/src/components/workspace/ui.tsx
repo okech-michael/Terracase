@@ -55,7 +55,7 @@ export function StatCard({
 export function StatusBadge({ status }: { status: string }) {
   const normalized = status.toLowerCase();
   const tone =
-    ["accepted", "completed", "resolved", "case_registered", "reconciled", "approved"].includes(normalized)
+    ["accepted", "completed", "resolved", "case_registered", "reconciled", "approved", "local_enabled"].includes(normalized)
       ? "success"
       : ["awaiting_information", "pending", "queued", "in_progress", "assessment", "recorded"].includes(normalized)
         ? "warning"

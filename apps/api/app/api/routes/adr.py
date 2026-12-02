@@ -20,6 +20,7 @@ from app.models.models import (
     CaseStatus,
     CaseStatusHistory,
     Complaint,
+    AdvocateCaseAccess,
     FinancialObligation,
     Notification,
     SettlementAgreement,
@@ -66,6 +67,41 @@ async def get_referral(db: AsyncSession, referral_id: UUID) -> ADRReferral:
     if not referral:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ADR referral not found")
     return referral
+
+
+async def require_referral_view_access(
+    db: AsyncSession, referral_id: UUID, user: User
+) -> ADRReferral:
+    referral = await db.scalar(
+        select(ADRReferral).where(ADRReferral.id == referral_id)
+    )
+    if not referral:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ADR referral not found")
+    if user.role.name in {RoleName.ADMIN, RoleName.REGISTRY_OFFICER}:
+        return referral
+    if user.role.name == RoleName.ADR_OFFICER and referral.assigned_officer_id == user.id:
+        return referral
+    case = await db.get(Case, referral.case_id)
+    if user.role.name == RoleName.COMPLAINANT:
+        complaint_id = await db.scalar(
+            select(Complaint.id).where(
+                Complaint.id == case.complaint_id,
+                Complaint.complainant_id == user.id,
+            )
+        )
+        if complaint_id:
+            return referral
+    if user.role.name == RoleName.ADVOCATE:
+        access_id = await db.scalar(
+            select(AdvocateCaseAccess.id).where(
+                AdvocateCaseAccess.case_id == case.id,
+                AdvocateCaseAccess.user_id == user.id,
+                AdvocateCaseAccess.active.is_(True),
+            )
+        )
+        if access_id:
+            return referral
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="ADR referral access required")
 
 
 @router.post("/cases/{case_id}/referrals", status_code=status.HTTP_201_CREATED)
@@ -128,16 +164,87 @@ async def refer_case(
 
 @router.get("/referrals")
 async def list_referrals(db: Db, user: CurrentUser):
-    if user.role.name not in {RoleName.ADMIN, RoleName.REGISTRY_OFFICER, RoleName.ADR_OFFICER}:
+    if user.role.name not in {
+        RoleName.ADMIN,
+        RoleName.REGISTRY_OFFICER,
+        RoleName.ADR_OFFICER,
+        RoleName.COMPLAINANT,
+        RoleName.ADVOCATE,
+    }:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="ADR permissions required")
     statement = select(ADRReferral).order_by(ADRReferral.created_at.desc())
     if user.role.name == RoleName.ADR_OFFICER:
         statement = statement.where(ADRReferral.assigned_officer_id == user.id)
+    elif user.role.name == RoleName.COMPLAINANT:
+        statement = statement.join(Case).join(Complaint).where(
+            Complaint.complainant_id == user.id
+        )
+    elif user.role.name == RoleName.ADVOCATE:
+        statement = statement.join(Case).join(AdvocateCaseAccess).where(
+            AdvocateCaseAccess.user_id == user.id,
+            AdvocateCaseAccess.active.is_(True),
+        )
     referrals = await db.scalars(statement)
     return [
         {"id": str(item.id), "case_id": str(item.case_id), "status": item.status, "outcome": item.outcome,
          "eligibility_reason": item.eligibility_reason, "created_at": item.created_at.isoformat()}
         for item in referrals
+    ]
+
+
+@router.get("/referrals/{referral_id}")
+async def referral_detail(referral_id: UUID, db: Db, user: CurrentUser):
+    referral = await require_referral_view_access(db, referral_id, user)
+    return {
+        "id": str(referral.id),
+        "case_id": str(referral.case_id),
+        "status": referral.status,
+        "outcome": referral.outcome,
+        "eligibility_reason": referral.eligibility_reason,
+        "created_at": referral.created_at.isoformat(),
+        "completed_at": referral.completed_at.isoformat() if referral.completed_at else None,
+    }
+
+
+@router.get("/referrals/{referral_id}/sessions")
+async def list_sessions(referral_id: UUID, db: Db, user: CurrentUser):
+    referral = await require_referral_view_access(db, referral_id, user)
+    sessions = await db.scalars(
+        select(ADRSession)
+        .where(ADRSession.referral_id == referral.id)
+        .order_by(ADRSession.scheduled_at.desc())
+    )
+    return [
+        {
+            "id": str(item.id),
+            "scheduled_at": item.scheduled_at.isoformat(),
+            "location": item.location,
+            "status": item.status,
+        }
+        for item in sessions
+    ]
+
+
+@router.get("/referrals/{referral_id}/agreements")
+async def list_agreements(referral_id: UUID, db: Db, user: CurrentUser):
+    referral = await require_referral_view_access(db, referral_id, user)
+    agreements = await db.scalars(
+        select(SettlementAgreement)
+        .where(SettlementAgreement.referral_id == referral.id)
+        .order_by(SettlementAgreement.created_at.desc())
+    )
+    return [
+        {
+            "id": str(item.id),
+            "amount": str(item.amount),
+            "currency": item.currency,
+            "terms": item.terms,
+            "status": item.status,
+            "complainant_accepted": item.complainant_accepted,
+            "advocate_accepted": item.advocate_accepted,
+            "created_at": item.created_at.isoformat(),
+        }
+        for item in agreements
     ]
 
 

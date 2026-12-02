@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import {
   ArrowLeft,
   Download,
@@ -85,6 +85,12 @@ type Briefing = {
   content: string;
   approved_at: string | null;
   created_at: string;
+  audio: {
+    id: string;
+    status: string;
+    provider: string;
+    error_message: string | null;
+  } | null;
 };
 
 export function InvestigatorCasesPage() {
@@ -113,7 +119,7 @@ export function InvestigatorCasesPage() {
 
 export function InvestigatorCaseDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { authorizedRequest, authorizedDownload } = useAuth();
+  const { authorizedRequest, authorizedDownload, user } = useAuth();
   const root = `/api/v1/cases/${id}`;
   const caseResource = useApiResource<CaseDetail>(root);
   const documentsResource = useApiResource<CaseDocument[]>(`${root}/documents`);
@@ -133,8 +139,12 @@ export function InvestigatorCaseDetailPage() {
   const [actionError, setActionError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [audioFile, setAudioFile] = useState<{ briefingId: string; url: string } | null>(null);
 
   const caseData = caseResource.data;
+  const canApproveBriefings = user?.role === "admin" || user?.role === "registry_officer";
+  const caseListHref = user?.role === "investigator" ? "/investigator/cases" : "/registry/cases";
+  const caseListLabel = user?.role === "investigator" ? "Assigned cases" : "Registered cases";
   const availableTransitions: Record<string, string[]> = {
     assigned: ["investigation"],
     investigation: ["resolved"],
@@ -156,6 +166,16 @@ export function InvestigatorCaseDetailPage() {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!briefingsResource.data?.some((item) => ["queued", "processing"].includes(item.audio?.status ?? ""))) return;
+    const timer = window.setTimeout(briefingsResource.reload, 2000);
+    return () => window.clearTimeout(timer);
+  }, [briefingsResource.data, briefingsResource.reload]);
+
+  useEffect(() => () => {
+    if (audioFile) URL.revokeObjectURL(audioFile.url);
+  }, [audioFile]);
 
   async function addNote(event: FormEvent) {
     event.preventDefault();
@@ -235,6 +255,30 @@ export function InvestigatorCaseDetailPage() {
     if (result) briefingsResource.reload();
   }
 
+  async function approveBriefing(briefingId: string) {
+    const result = await mutate(`${root}/investigation/briefings/${briefingId}/approve`, "POST");
+    if (result) briefingsResource.reload();
+  }
+
+  async function generateAudio(briefingId: string) {
+    const result = await mutate(`${root}/investigation/briefings/${briefingId}/audio`, "POST");
+    if (result) briefingsResource.reload();
+  }
+
+  async function loadAudio(briefingId: string) {
+    setBusy(true);
+    setActionError("");
+    try {
+      const file = await authorizedDownload(`${root}/investigation/briefings/${briefingId}/audio/file`);
+      const url = URL.createObjectURL(file.blob);
+      setAudioFile({ briefingId, url });
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : "The audio file could not be loaded.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function downloadDocument(document: CaseDocument) {
     setActionError("");
     try {
@@ -257,11 +301,11 @@ export function InvestigatorCaseDetailPage() {
   }
 
   return (
-    <ProtectedRoute role="investigator">
+    <ProtectedRoute role={["investigator", "registry_officer", "admin"]}>
       <DashboardShell title={caseData?.reference ?? "Case workspace"}>
         {caseResource.error || !caseData ? <ErrorState message={caseResource.error ?? "Case not found."} onRetry={caseResource.reload} /> : (
           <>
-            <div className="page-intro"><p>Investigation materials and actions for this assigned case.</p><Link className="button button-secondary" href="/investigator/cases"><ArrowLeft size={15} /> Assigned cases</Link></div>
+            <div className="page-intro"><p>Investigation materials and recorded actions for this case.</p><Link className="button button-secondary" href={caseListHref}><ArrowLeft size={15} /> {caseListLabel}</Link></div>
             {actionError && <ErrorState message={actionError} />}
             {actionMessage && <div className="alert alert-success" role="status">{actionMessage}</div>}
             <div className="stat-grid">
@@ -289,7 +333,7 @@ export function InvestigatorCaseDetailPage() {
                       </div>
                     ))}</div>
                   )}
-                  <InlineNotice tone="warning">OCR and automated malware scanning are not operational; the displayed status is the backend record.</InlineNotice>
+                  <InlineNotice tone="warning">Document text extraction runs locally. Automated malware scanning is not configured; verify uploaded files using your approved security process.</InlineNotice>
                 </Panel>
                 <Panel title="Investigation notes" description="Notes are internal to the investigation workspace.">
                   <form onSubmit={addNote}>
@@ -343,11 +387,35 @@ export function InvestigatorCaseDetailPage() {
                   <ResourceState loading={tasksResource.loading} error={tasksResource.error} reload={tasksResource.reload} empty={!tasksResource.data?.length} emptyText="No tasks recorded." />
                   {tasksResource.data?.map((task) => <div className="activity-row" key={task.id}><span><strong>{task.title} <StatusBadge status={task.status} /></strong><small>{task.description || "No description"}{task.due_at ? ` · Due ${formatDate(task.due_at)}` : ""}</small></span>{task.status !== "completed" && <button className="text-button" type="button" disabled={busy} onClick={() => completeTask(task.id)}>Complete</button>}</div>)}
                 </Panel>
-                <Panel title="Written briefing" description="The backend creates a structured compilation of recorded case information.">
+                <Panel title="Written briefing" description="Drafts require registry approval before they can be converted to audio.">
                   <button className="button button-secondary" type="button" disabled={busy} onClick={generateBriefing}>Generate written briefing</button>
                   <ResourceState loading={briefingsResource.loading} error={briefingsResource.error} reload={briefingsResource.reload} empty={!briefingsResource.data?.length} emptyText="No written briefings recorded." />
-                  {briefingsResource.data?.map((item) => <details className="briefing-item" key={item.id}><summary><span>Version {item.version}</span><StatusBadge status={item.status} /></summary><pre>{item.content}</pre><small>Created {formatDate(item.created_at)}</small></details>)}
-                  <InlineNotice tone="warning">Audio generation and playback are unavailable because no operational TTS worker is connected.</InlineNotice>
+                  {briefingsResource.data?.map((item) => (
+                    <details className="briefing-item" key={item.id}>
+                      <summary><span>Version {item.version}</span><StatusBadge status={item.status} /></summary>
+                      <pre>{item.content}</pre>
+                      <small>Created {formatDate(item.created_at)}</small>
+                      {canApproveBriefings && item.status === "draft" && (
+                        <button className="button button-secondary" type="button" disabled={busy} onClick={() => approveBriefing(item.id)}>Approve briefing</button>
+                      )}
+                      {item.status === "approved" && (
+                        <div className="content-stack">
+                          {!item.audio || item.audio.status === "failed" ? (
+                            <button className="button button-secondary" type="button" disabled={busy} onClick={() => generateAudio(item.id)}>{item.audio ? "Retry audio generation" : "Generate audio"}</button>
+                          ) : item.audio.status === "queued" || item.audio.status === "processing" ? (
+                            <p className="muted-copy">Audio generation {humanize(item.audio.status)}…</p>
+                          ) : (
+                            <>
+                              <p className="muted-copy">Audio generated with {item.audio.provider}.</p>
+                              <button className="button button-secondary" type="button" disabled={busy} onClick={() => loadAudio(item.id)}>Load audio</button>
+                              {audioFile?.briefingId === item.id && <audio controls preload="metadata" src={audioFile.url}>Audio playback is not supported by this browser.</audio>}
+                            </>
+                          )}
+                          {item.audio?.error_message && <InlineNotice tone="warning">{item.audio.error_message}</InlineNotice>}
+                        </div>
+                      )}
+                    </details>
+                  ))}
                 </Panel>
               </div>
             </div>

@@ -32,17 +32,23 @@ def require_admin(user: User) -> None:
 @router.get("/runtime")
 async def runtime_configuration(user: CurrentUser):
     require_admin(user)
+    ai_provider_configured = (
+        settings.ai_provider == "openai" and bool(settings.ai_api_key)
+    ) or (
+        settings.ai_provider == "gemini" and bool(settings.gemini_api_key)
+    )
     return {
         "environment": settings.app_env,
         "providers": {
-            "ai": settings.ai_provider if settings.ai_api_key else "unconfigured",
+            "ai": settings.ai_provider if ai_provider_configured else "unconfigured",
             "ocr": settings.ocr_provider,
             "tts": settings.tts_provider,
             "email": settings.email_provider,
             "storage": settings.storage_provider,
             "payments": settings.payment_provider,
         },
-        "workers": "database-outbox only; no external job worker configured",
+        "ai_external_processing_approved": settings.ai_external_processing_approved,
+        "workers": "PostgreSQL worker; run python -m app.worker separately",
     }
 
 

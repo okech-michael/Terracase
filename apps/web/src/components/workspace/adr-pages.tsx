@@ -13,7 +13,6 @@ import {
   ErrorState,
   formatDate,
   humanize,
-  InlineNotice,
   LoadingState,
   Panel,
   StatusBadge,
@@ -25,6 +24,25 @@ type Referral = {
   status: string;
   outcome: string | null;
   eligibility_reason: string;
+  created_at: string;
+  completed_at?: string | null;
+};
+
+type AdrSession = {
+  id: string;
+  scheduled_at: string;
+  location: string | null;
+  status: string;
+};
+
+type Agreement = {
+  id: string;
+  amount: string;
+  currency: string;
+  terms: string;
+  status: string;
+  complainant_accepted: boolean;
+  advocate_accepted: boolean;
   created_at: string;
 };
 
@@ -43,9 +61,9 @@ type CaseDetails = {
 export function AdrReferralsPage() {
   const { data, loading, error, reload } = useApiResource<Referral[]>("/api/v1/adr/referrals");
   return (
-    <ProtectedRoute role={["adr_officer", "admin", "registry_officer"]}>
+    <ProtectedRoute role={["adr_officer", "admin", "registry_officer", "complainant", "advocate"]}>
       <DashboardShell title="ADR referrals">
-        <div className="page-intro"><p>Referrals returned for your account. ADR officers see referrals assigned to them; the API does not expose session or agreement list endpoints.</p></div>
+        <div className="page-intro"><p>Open a referral to review its sessions, proposed agreements and recorded outcome. Party accounts only see referrals linked to their case.</p></div>
         <Panel title="Referral register">
           {loading ? <LoadingState label="Loading referrals" /> : error ? <ErrorState message={error} onRetry={reload} /> : !data?.length ? <EmptyState title="No ADR referrals" description="Referrals will appear here after a case is referred to alternative dispute resolution." /> : (
             <div className="table-wrap"><table className="data-table">
@@ -67,10 +85,16 @@ export function AdrReferralsPage() {
 
 export function AdrReferralDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { authorizedRequest } = useAuth();
-  const referrals = useApiResource<Referral[]>("/api/v1/adr/referrals");
-  const referral = referrals.data?.find((item) => item.id === id) ?? null;
+  const { authorizedRequest, user } = useAuth();
+  const referralResource = useApiResource<Referral>(`/api/v1/adr/referrals/${id}`);
+  const referral = referralResource.data;
   const caseResource = useApiResource<CaseDetails>(referral ? `/api/v1/cases/${referral.case_id}` : null);
+  const sessionsResource = useApiResource<AdrSession[]>(
+    referral ? `/api/v1/adr/referrals/${referral.id}/sessions` : null,
+  );
+  const agreementsResource = useApiResource<Agreement[]>(
+    referral ? `/api/v1/adr/referrals/${referral.id}/agreements` : null,
+  );
   const [sessionAt, setSessionAt] = useState("");
   const [sessionLocation, setSessionLocation] = useState("");
   const [agreementAmount, setAgreementAmount] = useState("");
@@ -80,8 +104,9 @@ export function AdrReferralDetailPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [createdSessions, setCreatedSessions] = useState<Array<{ id: string; scheduled_at: string }>>([]);
-  const [createdAgreements, setCreatedAgreements] = useState<Array<{ id: string; status: string; amount: string; currency: string }>>([]);
+  const canManage = user?.role === "admin" || user?.role === "adr_officer";
+  const isComplainant = user?.role === "complainant";
+  const isAdvocate = user?.role === "advocate";
 
   async function submit(event: FormEvent, action: "session" | "agreement" | "outcome") {
     event.preventDefault();
@@ -91,19 +116,19 @@ export function AdrReferralDetailPage() {
     setMessage("");
     try {
       if (action === "session") {
-        const result = await authorizedRequest<{ id: string; scheduled_at: string }>(`/api/v1/adr/referrals/${id}/sessions`, {
+        await authorizedRequest<AdrSession>(`/api/v1/adr/referrals/${id}/sessions`, {
           method: "POST",
           body: JSON.stringify({
             scheduled_at: new Date(sessionAt).toISOString(),
             location: sessionLocation || null,
           }),
         });
-        setCreatedSessions((items) => [result, ...items]);
+        sessionsResource.reload();
         setSessionAt("");
         setSessionLocation("");
         setMessage("The session record was created.");
       } else if (action === "agreement") {
-        const result = await authorizedRequest<{ id: string; status: string; amount: string; currency: string }>(`/api/v1/adr/referrals/${id}/agreements`, {
+        await authorizedRequest<Agreement>(`/api/v1/adr/referrals/${id}/agreements`, {
           method: "POST",
           body: JSON.stringify({
             amount: agreementAmount,
@@ -111,7 +136,7 @@ export function AdrReferralDetailPage() {
             terms: agreementTerms,
           }),
         });
-        setCreatedAgreements((items) => [result, ...items]);
+        agreementsResource.reload();
         setAgreementAmount("");
         setAgreementTerms("");
         setMessage("The proposed agreement was recorded.");
@@ -121,7 +146,7 @@ export function AdrReferralDetailPage() {
           body: JSON.stringify({ outcome }),
         });
         setMessage(`The ADR outcome returned status “${result.status}” and outcome “${result.outcome}”.`);
-        referrals.reload();
+        referralResource.reload();
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The ADR action could not be completed.");
@@ -130,19 +155,34 @@ export function AdrReferralDetailPage() {
     }
   }
 
-  if (referrals.loading) {
-    return <ProtectedRoute role={["adr_officer", "admin"]}><DashboardShell title="ADR referral"><LoadingState label="Loading referral" /></DashboardShell></ProtectedRoute>;
+  async function consent(agreementId: string) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await authorizedRequest(`/api/v1/adr/agreements/${agreementId}/consent`, { method: "POST" });
+      setMessage("Your consent was recorded.");
+      agreementsResource.reload();
+      referralResource.reload();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Consent could not be recorded.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (referralResource.loading) {
+    return <ProtectedRoute role={["adr_officer", "admin", "registry_officer", "complainant", "advocate"]}><DashboardShell title="ADR referral"><LoadingState label="Loading referral" /></DashboardShell></ProtectedRoute>;
   }
 
   return (
-    <ProtectedRoute role={["adr_officer", "admin"]}>
+    <ProtectedRoute role={["adr_officer", "admin", "registry_officer", "complainant", "advocate"]}>
       <DashboardShell title="ADR referral">
-        {referrals.error ? <ErrorState message={referrals.error} onRetry={referrals.reload} /> : !referral ? <EmptyState title="Referral not found" description="This referral is not returned for your account. Access remains restricted by the backend." /> : (
+        {referralResource.error ? <ErrorState message={referralResource.error} onRetry={referralResource.reload} /> : !referral ? <EmptyState title="Referral not found" description="This referral is not available to your account." /> : (
           <>
-            <div className="page-intro"><p>Sessions and settlement agreements are created through the ADR API. The current backend does not expose read endpoints for their historical records.</p><Link className="button button-secondary" href="/adr/referrals"><ArrowLeft size={15} /> Referrals</Link></div>
+            <div className="page-intro"><p>Review the recorded referral, scheduled sessions, agreement terms and party consent.</p><Link className="button button-secondary" href="/adr/referrals"><ArrowLeft size={15} /> Referrals</Link></div>
             {error && <ErrorState message={error} />}
             {message && <div className="alert alert-success" role="status">{message}</div>}
-            <InlineNotice tone="warning">Party consent is recorded by the complainant and an authorised advocate. This officer workspace cannot consent on their behalf. The agreement list endpoint is missing, so newly created terms are only visible during this page session.</InlineNotice>
             <div className="split-layout">
               <div className="content-stack">
                 <Panel title="Referral summary">
@@ -165,24 +205,48 @@ export function AdrReferralDetailPage() {
                     </dl>
                   ) : <p className="muted-copy">Related case details are not available.</p>}
                 </Panel>
-                <Panel title="Created during this visit" description="These are confirmed API responses; historical sessions and agreements cannot be reloaded yet.">
-                  {createdSessions.length === 0 && createdAgreements.length === 0 ? <EmptyState title="No new records created" description="Sessions and agreement proposals created in this visit will be shown here." /> : (
-                    <div className="activity-list">
-                      {createdSessions.map((item) => <div className="activity-row" key={item.id}><span><strong>Session scheduled</strong><small>Record {item.id}</small></span><small>{formatDate(item.scheduled_at)}</small></div>)}
-                      {createdAgreements.map((item) => <div className="activity-row" key={item.id}><span><strong>Agreement {item.id}</strong><small>{item.currency} {item.amount} · <StatusBadge status={item.status} /></small></span></div>)}
-                    </div>
+                <Panel title="ADR sessions" description="Previously scheduled sessions for this referral.">
+                  {sessionsResource.loading ? <LoadingState label="Loading sessions" /> : sessionsResource.error ? <ErrorState message={sessionsResource.error} onRetry={sessionsResource.reload} /> : !sessionsResource.data?.length ? <EmptyState title="No sessions scheduled" description="Scheduled sessions will appear here." /> : (
+                    <div className="activity-list">{sessionsResource.data.map((item) => (
+                      <div className="activity-row" key={item.id}>
+                        <span><strong>{formatDate(item.scheduled_at)} · <StatusBadge status={item.status} /></strong><small>{item.location || "Location not recorded"}</small></span>
+                      </div>
+                    ))}</div>
+                  )}
+                </Panel>
+                <Panel title="Settlement agreements" description="Terms and consent are available only to authorised case parties and staff.">
+                  {agreementsResource.loading ? <LoadingState label="Loading agreements" /> : agreementsResource.error ? <ErrorState message={agreementsResource.error} onRetry={agreementsResource.reload} /> : !agreementsResource.data?.length ? <EmptyState title="No agreements proposed" description="Proposed settlement terms will appear here." /> : (
+                    <div className="content-stack">{agreementsResource.data.map((item) => {
+                      const accepted = isComplainant ? item.complainant_accepted : isAdvocate ? item.advocate_accepted : true;
+                      return (
+                        <article className="briefing-item" key={item.id}>
+                          <div className="detail-summary"><StatusBadge status={item.status} /><strong>{item.currency} {item.amount}</strong></div>
+                          <p className="preserve-lines">{item.terms}</p>
+                          <dl className="detail-list">
+                            <div><dt>Complainant consent</dt><dd>{item.complainant_accepted ? "Recorded" : "Pending"}</dd></div>
+                            <div><dt>Advocate consent</dt><dd>{item.advocate_accepted ? "Recorded" : "Pending"}</dd></div>
+                            <div><dt>Proposed</dt><dd>{formatDate(item.created_at)}</dd></div>
+                          </dl>
+                          {(isComplainant || isAdvocate) && item.status === "proposed" && !accepted && (
+                            <button className="button button-primary" type="button" disabled={busy} onClick={() => consent(item.id)}>
+                              {busy ? "Recording…" : "Accept settlement terms"}
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}</div>
                   )}
                 </Panel>
               </div>
               <div className="content-stack">
-                <Panel title="Schedule ADR session">
+                {canManage && <Panel title="Schedule ADR session">
                   <form onSubmit={(event) => submit(event, "session")}>
                     <div className="field"><label htmlFor="adr-session-time">Date and time</label><input id="adr-session-time" type="datetime-local" required value={sessionAt} onChange={(event) => setSessionAt(event.target.value)} /></div>
                     <div className="field"><label htmlFor="adr-session-location">Location</label><input id="adr-session-location" maxLength={255} value={sessionLocation} onChange={(event) => setSessionLocation(event.target.value)} /></div>
                     <button className="button button-primary" type="submit" disabled={busy || !sessionAt}>{busy ? "Saving…" : "Schedule session"}</button>
                   </form>
-                </Panel>
-                <Panel title="Propose settlement terms">
+                </Panel>}
+                {canManage && <Panel title="Propose settlement terms">
                   <form onSubmit={(event) => submit(event, "agreement")}>
                     <div className="form-grid">
                       <div className="field"><label htmlFor="agreement-amount">Amount</label><input id="agreement-amount" type="number" step="0.01" min="0" required value={agreementAmount} onChange={(event) => setAgreementAmount(event.target.value)} /></div>
@@ -191,8 +255,8 @@ export function AdrReferralDetailPage() {
                     <div className="field"><label htmlFor="agreement-terms">Terms</label><textarea id="agreement-terms" minLength={10} maxLength={20000} rows={6} required value={agreementTerms} onChange={(event) => setAgreementTerms(event.target.value)} /></div>
                     <button className="button button-secondary" type="submit" disabled={busy || agreementTerms.trim().length < 10}>Propose agreement</button>
                   </form>
-                </Panel>
-                {referral.status !== "completed" && (
+                </Panel>}
+                {canManage && referral.status !== "completed" && (
                   <Panel title="Record referral outcome">
                     <form onSubmit={(event) => submit(event, "outcome")}>
                       <div className="field"><label htmlFor="adr-outcome">Outcome</label><select id="adr-outcome" value={outcome} onChange={(event) => setOutcome(event.target.value)}><option value="settled">Settled (requires both-party consent)</option><option value="unresolved">Unresolved</option><option value="withdrawn">Withdrawn</option></select></div>

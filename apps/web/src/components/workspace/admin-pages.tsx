@@ -296,8 +296,8 @@ export function AdminJobsPage() {
   return (
     <ProtectedRoute role="admin">
       <DashboardShell title="Background jobs">
-        <div className="page-intro"><p>Database job records returned by the API. No worker currently executes queued tasks.</p></div>
-        <InlineNotice tone="warning">A queued record is not proof of completed processing. Redis-backed execution and retries are not implemented.</InlineNotice>
+        <div className="page-intro"><p>PostgreSQL job records for document extraction and approved-brief audio generation.</p></div>
+        <InlineNotice tone="info">Queued tasks require the separate PostgreSQL worker process (`python -m app.worker`). Failed tasks are recorded for review and are not retried automatically.</InlineNotice>
         <Panel title="Job register">
           <div className="toolbar"><div className="field"><label htmlFor="job-status">Status filter</label><select id="job-status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="queued">Queued</option><option value="processing">Processing</option><option value="completed">Completed</option><option value="failed">Failed</option></select></div></div>
           {resource.loading ? <LoadingState label="Loading jobs" /> : resource.error ? <ErrorState message={resource.error} onRetry={resource.reload} /> : !resource.data?.length ? <EmptyState title="No job records" description="The backend has not stored jobs matching this filter." /> : (
@@ -315,23 +315,35 @@ export function AdminJobsPage() {
 type Runtime = {
   environment: string;
   providers: Record<string, string>;
+  ai_external_processing_approved: boolean;
   workers: string;
 };
+
+function integrationState(name: string, value: string, aiExternalProcessingApproved: boolean) {
+  if (name === "ai") {
+    if (!aiExternalProcessingApproved) return "disabled";
+    return value === "unconfigured" ? "not_configured" : "approved";
+  }
+  if (name === "ocr") return value === "tesseract" ? "local_enabled" : "not_configured";
+  if (name === "tts") return value === "sapi" ? "local_enabled" : "not_configured";
+  if (name === "storage") return value === "local" ? "local_enabled" : "not_configured";
+  return value === "none" || value === "unconfigured" ? "not_configured" : "configured";
+}
 
 export function AdminSystemPage() {
   const resource = useApiResource<Runtime>("/api/v1/admin/runtime");
   return (
     <ProtectedRoute role="admin">
       <DashboardShell title="System status">
-        <div className="page-intro"><p>Runtime configuration values returned by the administrative status endpoint.</p></div>
+        <div className="page-intro"><p>Configured runtime integrations. This view does not verify live provider or worker health.</p></div>
         {resource.loading ? <LoadingState label="Loading runtime configuration" /> : resource.error ? <ErrorState message={resource.error} onRetry={resource.reload} /> : resource.data ? (
           <>
-            <InlineNotice tone="warning">Provider configuration is not an end-to-end readiness check. The current backend review found AI, OCR, TTS, email, payments and cloud storage are not operational integrations.</InlineNotice>
+            <InlineNotice tone="info">External AI processing is disabled unless explicitly approved. This instance uses local Tesseract for OCR and Windows SAPI for speech. Email, payments, and malware scanning are not configured.</InlineNotice>
             <div className="stat-grid"><div className="stat-card"><div className="stat-topline">Environment</div><strong className="stat-text">{resource.data.environment}</strong></div><div className="stat-card"><div className="stat-topline">Worker configuration</div><strong className="stat-small">{resource.data.workers}</strong></div></div>
-            <Panel title="Provider settings" description="These values represent configuration only.">
+            <Panel title="Provider settings" description="Local integrations are configured; external provider approval does not certify service health.">
               <div className="table-wrap"><table className="data-table">
                 <thead><tr><th>Integration</th><th>Configured value</th><th>Operational state</th></tr></thead>
-                <tbody>{Object.entries(resource.data.providers).map(([name, value]) => <tr key={name}><td>{humanize(name)}</td><td><code>{value}</code></td><td><StatusBadge status="not_operational" /></td></tr>)}</tbody>
+                <tbody>{Object.entries(resource.data.providers).map(([name, value]) => <tr key={name}><td>{humanize(name)}</td><td><code>{value}</code></td><td><StatusBadge status={integrationState(name, value, resource.data!.ai_external_processing_approved)} /></td></tr>)}</tbody>
               </table></div>
             </Panel>
           </>

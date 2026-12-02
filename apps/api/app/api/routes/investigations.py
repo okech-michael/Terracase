@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi.responses import Response
 
 from app.api.routes.auth import get_current_user, record_audit
 from app.core.config import get_settings
@@ -23,11 +24,13 @@ from app.models.models import (
     User,
 )
 from app.services.case_access import require_case_access
+from app.services.storage import LocalDocumentStorage
 
 router = APIRouter(prefix="/cases/{case_id}/investigation", tags=["Investigations"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 settings = get_settings()
+storage = LocalDocumentStorage()
 
 
 class NoteRequest(BaseModel):
@@ -183,11 +186,17 @@ async def generate_briefing(case_id: str, request: Request, db: Db, user: Curren
 async def list_briefings(case_id: str, db: Db, user: CurrentUser):
     case = await investigation_case(case_id, db, user)
     require_investigator(user)
-    briefings = await db.scalars(
+    briefings = list(await db.scalars(
         select(CaseBriefing)
         .where(CaseBriefing.case_id == case.id)
         .order_by(CaseBriefing.version.desc())
-    )
+    ))
+    audio_records = list(await db.scalars(
+        select(AudioBriefing).where(
+            AudioBriefing.briefing_id.in_([item.id for item in briefings])
+        )
+    )) if briefings else []
+    audio_by_briefing = {item.briefing_id: item for item in audio_records}
     return [
         {
             "id": str(item.id),
@@ -196,6 +205,16 @@ async def list_briefings(case_id: str, db: Db, user: CurrentUser):
             "content": item.content,
             "approved_at": item.approved_at.isoformat() if item.approved_at else None,
             "created_at": item.created_at.isoformat(),
+            "audio": (
+                {
+                    "id": str(audio.id),
+                    "status": audio.status,
+                    "provider": audio.provider,
+                    "error_message": audio.error_message,
+                }
+                if (audio := audio_by_briefing.get(item.id))
+                else None
+            ),
         }
         for item in briefings
     ]
@@ -238,8 +257,8 @@ async def request_audio_briefing(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Briefing not found")
     if briefing.status != "approved":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only approved briefings can be converted to audio")
-    if settings.tts_provider == "none":
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Text-to-speech provider is not configured")
+    if settings.tts_provider.strip().lower() not in {"sapi", "pyttsx3"}:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Local Windows text-to-speech is not configured")
     audio = await db.scalar(select(AudioBriefing).where(AudioBriefing.briefing_id == briefing.id))
     job = await db.scalar(select(BackgroundJob).where(
         BackgroundJob.idempotency_key == f"tts:{briefing.id}"
@@ -267,3 +286,63 @@ async def request_audio_briefing(
     await record_audit(db, "case_audio_briefing_queued", user.id, request, str(briefing.id))
     await db.commit()
     return {"id": str(audio.id), "status": audio.status, "provider": audio.provider}
+
+
+@router.get("/briefings/{briefing_id}/audio")
+async def get_audio_briefing(case_id: str, briefing_id: str, db: Db, user: CurrentUser):
+    case = await investigation_case(case_id, db, user)
+    require_investigator(user)
+    briefing = await db.scalar(
+        select(CaseBriefing).where(
+            CaseBriefing.id == briefing_id,
+            CaseBriefing.case_id == case.id,
+        )
+    )
+    if not briefing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Briefing not found")
+    audio = await db.scalar(
+        select(AudioBriefing).where(AudioBriefing.briefing_id == briefing.id)
+    )
+    if not audio:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio has not been requested")
+    return {
+        "id": str(audio.id),
+        "status": audio.status,
+        "provider": audio.provider,
+        "error_message": audio.error_message,
+        "download_url": (
+            f"/api/v1/cases/{case.id}/investigation/briefings/{briefing.id}/audio/file"
+            if audio.status == "completed" and audio.storage_key
+            else None
+        ),
+    }
+
+
+@router.get("/briefings/{briefing_id}/audio/file")
+async def download_audio_briefing(case_id: str, briefing_id: str, db: Db, user: CurrentUser):
+    case = await investigation_case(case_id, db, user)
+    require_investigator(user)
+    audio = await db.scalar(
+        select(AudioBriefing)
+        .join(CaseBriefing, CaseBriefing.id == AudioBriefing.briefing_id)
+        .where(
+            CaseBriefing.id == briefing_id,
+            CaseBriefing.case_id == case.id,
+        )
+    )
+    if not audio:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio has not been requested")
+    if audio.status != "completed" or not audio.storage_key:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Audio generation is {audio.status}.",
+        )
+    try:
+        content = storage.read(audio.storage_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generated audio file is unavailable") from exc
+    return Response(
+        content=content,
+        media_type="audio/wav",
+        headers={"Content-Disposition": f'attachment; filename="case-briefing-{briefing_id}.wav"'},
+    )

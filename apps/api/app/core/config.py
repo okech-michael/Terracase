@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     document_storage_root: str = "var/documents"
     storage_provider: str = "local"
     ocr_provider: str = "none"
+    tesseract_cmd: str | None = None
+    tesseract_data_dir: str | None = None
     tts_provider: str = "none"
     payment_provider: str = "none"
     email_provider: str = "none"

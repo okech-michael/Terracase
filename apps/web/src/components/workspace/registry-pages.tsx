@@ -141,8 +141,8 @@ export function RegistryCasesPage() {
         <Panel title="Case register">
           {loading ? <LoadingState label="Loading registered cases" /> : error ? <ErrorState message={error} onRetry={reload} /> : cases.length === 0 ? <EmptyState title="No cases registered" description="Cases will appear after a complaint has been formally registered." /> : (
             <div className="table-wrap"><table className="data-table">
-              <thead><tr><th>Reference</th><th>Category</th><th>Status</th><th>Priority</th><th>Deadline</th><th>Registered</th></tr></thead>
-              <tbody>{cases.map((item) => <tr key={item.id}><td className="table-primary">{item.reference}</td><td>{item.category}</td><td><StatusBadge status={item.status} /></td><td>{item.priority ?? "Not set"}</td><td>{item.deadline ? formatDate(item.deadline) : "Not set"}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody>
+              <thead><tr><th>Reference</th><th>Category</th><th>Status</th><th>Priority</th><th>Deadline</th><th>Registered</th><th /></tr></thead>
+              <tbody>{cases.map((item) => <tr key={item.id}><td className="table-primary">{item.reference}</td><td>{item.category}</td><td><StatusBadge status={item.status} /></td><td>{item.priority ?? "Not set"}</td><td>{item.deadline ? formatDate(item.deadline) : "Not set"}</td><td>{formatDate(item.created_at)}</td><td><Link className="link-inline" href={`/investigator/cases/${item.id}`}>Open case</Link></td></tr>)}</tbody>
             </table></div>
           )}
         </Panel>

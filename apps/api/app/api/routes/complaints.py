@@ -24,6 +24,8 @@ from app.models.models import (
     ComplaintStatusHistory,
     ComplaintCategory,
     Document,
+    DocumentProcessingJob,
+    BackgroundJob,
     Notification,
     User,
 )
@@ -40,6 +42,7 @@ from app.schemas.complaints import (
 from app.services.reference_service import generate_case_reference, generate_complaint_reference
 from app.services.storage import LocalDocumentStorage
 from app.services.ai import AssessmentProviderError, get_assessment_provider
+from app.services.documents import DocumentExtractionError, extract_document_text as extract_stored_document_text
 
 router = APIRouter(prefix="/complaints", tags=["Complaints"])
 storage = LocalDocumentStorage()
@@ -250,14 +253,65 @@ async def upload_document(
         content_type=file.content_type or "application/octet-stream",
         file_size=len(content),
         category=document_type.strip(),
-        processing_status="pending",
+        processing_status="queued",
+        extraction_status="queued",
         uploaded_by_id=user.id,
     )
     db.add(document)
     await db.flush()
+    idempotency_key = f"document:{document.id}:extract"
+    db.add(DocumentProcessingJob(
+        document_id=document.id,
+        operation="text_extraction",
+        provider=settings.ocr_provider if file.content_type != "text/plain" else "local",
+        status="queued",
+        idempotency_key=idempotency_key,
+    ))
+    db.add(BackgroundJob(
+        task_type="document_extract",
+        entity_type="document",
+        entity_id=str(document.id),
+        status="queued",
+        idempotency_key=idempotency_key,
+    ))
     await record_audit(db, "complaint_document_uploaded", user.id, request, str(complaint.id))
     await db.commit()
     return {"id": str(document.id), "file_name": document.file_name, "processing_status": document.processing_status}
+
+
+@router.get("/{complaint_id}/documents")
+async def list_complaint_documents(
+    complaint_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    document_ids = [document.id for document in complaint.documents]
+    processing_jobs = list(await db.scalars(
+        select(DocumentProcessingJob).where(
+            DocumentProcessingJob.document_id.in_(document_ids)
+        )
+    )) if document_ids else []
+    job_by_document = {job.document_id: job for job in processing_jobs}
+    return [
+        {
+            "id": str(document.id),
+            "file_name": document.file_name,
+            "category": document.category,
+            "content_type": document.content_type,
+            "file_size": document.file_size,
+            "processing_status": document.processing_status,
+            "extraction_status": document.extraction_status,
+            "processing_error": (
+                job_by_document[document.id].error_message
+                if document.id in job_by_document
+                else None
+            ),
+            "character_count": len(document.extracted_text) if document.extracted_text else None,
+            "uploaded_at": document.created_at.isoformat(),
+        }
+        for document in sorted(complaint.documents, key=lambda item: item.created_at, reverse=True)
+    ]
 
 
 @router.post("/{complaint_id}/documents/{document_id}/extract")
@@ -265,38 +319,132 @@ async def extract_document_text(
     complaint_id: UUID,
     document_id: UUID,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     complaint = await get_owned_complaint(complaint_id, user, db)
-    document = await db.get(Document, document_id)
-    if not document or document.complaint_id != complaint.id:
+    document = await db.scalar(
+        select(Document)
+        .where(Document.id == document_id, Document.complaint_id == complaint.id)
+        .with_for_update()
+    )
+    if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    if document.content_type != "text/plain":
-        if settings.ocr_provider == "none":
-            detail = "OCR provider is not configured for this document type"
+    if document.extraction_status == "completed":
+        return {
+            "document_id": str(document.id),
+            "extraction_status": document.extraction_status,
+            "character_count": len(document.extracted_text or ""),
+        }
+    if document.content_type == "text/plain" and document.extraction_status != "processing":
+        try:
+            extracted_text = extract_stored_document_text(
+                storage, document.storage_key, document.content_type
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Stored document unavailable",
+            ) from exc
+        except DocumentExtractionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+        document.extracted_text = extracted_text
+        document.extracted_at = datetime.now(timezone.utc)
+        document.extraction_status = "completed"
+        document.processing_status = "completed"
+        idempotency_key = f"document:{document.id}:extract"
+        processing_job = await db.scalar(
+            select(DocumentProcessingJob).where(
+                DocumentProcessingJob.idempotency_key == idempotency_key
+            )
+        )
+        background_job = await db.scalar(
+            select(BackgroundJob).where(
+                BackgroundJob.idempotency_key == idempotency_key
+            )
+        )
+        if processing_job:
+            processing_job.status = "completed"
+            processing_job.error_message = None
+        if background_job:
+            background_job.status = "completed"
+            background_job.error_message = None
+        await record_audit(db, "document_text_extracted", user.id, request, str(document.id))
+        await db.commit()
+        return {
+            "document_id": str(document.id),
+            "extraction_status": document.extraction_status,
+            "character_count": len(extracted_text),
+        }
+    if document.extraction_status != "processing":
+        idempotency_key = f"document:{document.id}:extract"
+        processing_job = await db.scalar(
+            select(DocumentProcessingJob).where(
+                DocumentProcessingJob.idempotency_key == idempotency_key
+            )
+        )
+        background_job = await db.scalar(
+            select(BackgroundJob).where(BackgroundJob.idempotency_key == idempotency_key)
+        )
+        document.processing_status = "queued"
+        document.extraction_status = "queued"
+        if processing_job:
+            processing_job.status = "queued"
+            processing_job.error_message = None
         else:
-            detail = "Configured OCR provider has no registered adapter"
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
-    try:
-        content = storage.read(document.storage_key)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored document unavailable") from exc
-    try:
-        extracted_text = content.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Text document is not valid UTF-8") from exc
-    document.extracted_text = extracted_text
-    document.extracted_at = datetime.now(timezone.utc)
-    document.extraction_status = "completed"
-    document.processing_status = "completed"
-    await record_audit(db, "document_text_extracted", user.id, request, str(document.id))
+            db.add(DocumentProcessingJob(
+                document_id=document.id,
+                operation="text_extraction",
+                provider=settings.ocr_provider if document.content_type != "text/plain" else "local",
+                status="queued",
+                idempotency_key=idempotency_key,
+            ))
+        if background_job:
+            background_job.status = "queued"
+            background_job.error_message = None
+        else:
+            db.add(BackgroundJob(
+                task_type="document_extract",
+                entity_type="document",
+                entity_id=str(document.id),
+                status="queued",
+                idempotency_key=idempotency_key,
+            ))
+    await record_audit(db, "document_text_extraction_queued", user.id, request, str(document.id))
     await db.commit()
+    response.status_code = status.HTTP_202_ACCEPTED
     return {
         "document_id": str(document.id),
         "extraction_status": document.extraction_status,
-        "character_count": len(extracted_text),
     }
+
+
+@router.get("/{complaint_id}/documents/{document_id}/text")
+async def get_document_text(
+    complaint_id: UUID,
+    document_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    complaint = await get_owned_complaint(complaint_id, user, db)
+    document = await db.scalar(
+        select(Document).where(
+            Document.id == document_id,
+            Document.complaint_id == complaint.id,
+        )
+    )
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    if document.extraction_status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Document extraction is {document.extraction_status}.",
+        )
+    return {"document_id": str(document.id), "text": document.extracted_text or ""}
 
 
 @router.get("/{complaint_id}/documents/{document_id}")

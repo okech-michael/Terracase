@@ -331,7 +331,7 @@ export function AdminDashboard() {
                 ))}
                 <div><dt>Environment</dt><dd>{runtime.data.environment}</dd></div>
               </dl>
-              <InlineNotice tone="warning">{runtime.data.workers}</InlineNotice>
+              <InlineNotice tone="info">{runtime.data.workers}</InlineNotice>
             </>
           ) : !runtime.error ? <LoadingState label="Loading runtime settings" /> : null}
         </Panel>

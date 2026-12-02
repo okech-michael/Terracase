@@ -28,7 +28,7 @@ export default function HomePage() {
           <div className="public-feature"><span className="feature-icon"><FileCheck2 size={19} /></span><span><strong>Know where matters stand</strong><small>Review the status returned for your complaint.</small></span></div>
           <div className="public-feature"><span className="feature-icon"><ShieldCheck size={19} /></span><span><strong>Role-restricted access</strong><small>Staff and authorised participants use dedicated workspaces.</small></span></div>
           <div className="public-feature"><span className="feature-icon"><Landmark size={19} /></span><span><strong>Institutional process</strong><small>Registry and case actions are recorded by TerraCase.</small></span></div>
-          <p className="public-feature-note">Automated AI assessment, OCR, email delivery and payment processing are not currently operational.</p>
+          <p className="public-feature-note">Document text extraction and case audio run locally when the background worker is active. External AI, email delivery and payment processing require explicit configuration.</p>
         </aside>
       </section>
       <footer className="public-footer">
