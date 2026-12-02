@@ -50,7 +50,7 @@ export default function LawlyPage() {
           <p>Role-aware help with constitutional references, complaint intake, and ACC workflow drafts.</p>
         </div>
         <InlineNotice tone="warning">
-          Lawly is advisory, may be inaccurate, and cannot decide a complaint or replace legal advice. Prompts are sent to the configured AI provider after common identifiers are redacted where recognizable. Do not enter confidential documents or identifying details; redaction is not guaranteed. Chat history is not saved.
+          Lawly is advisory, may be inaccurate, and cannot decide a complaint or replace legal advice. Prompts are sent to the configured provider (which may be a local model) after common identifiers are redacted where recognizable. Do not enter confidential documents or identifying details; redaction is not guaranteed. Chat history is not saved.
         </InlineNotice>
         <Panel title="Ask Lawly" description={`Responses are tailored to your ${user?.role ?? "user"} role and use a limited set of Constitution of Kenya article summaries.`}>
           <form onSubmit={ask}>

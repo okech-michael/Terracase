@@ -62,6 +62,149 @@ async def test_lawly_filters_unknown_article_citations(monkeypatch):
     assert [citation["article"] for citation in citations] == ["47"]
 
 
+@pytest.mark.asyncio
+async def test_lawly_uses_local_ollama_without_an_api_key(monkeypatch):
+    class MockClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, json):
+            assert url == "http://ollama:11434/api/chat"
+            assert json["model"] == "llama3.2:3b"
+            assert json["format"] == lawly.LawlyGeneration.model_json_schema()
+            assert json["stream"] is False
+            assert json["keep_alive"] == "15m"
+            assert json["options"] == {
+                "num_batch": 128,
+                "num_ctx": 2048,
+                "num_predict": 192,
+                "temperature": 0.1,
+            }
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={
+                    "message": {
+                        "content": '{"answer":"Review the process fairly.","articles":["47"]}'
+                    }
+                },
+            )
+
+    monkeypatch.setattr(
+        lawly,
+        "get_settings",
+        lambda: SimpleNamespace(
+            ai_provider="none",
+            ai_api_key=None,
+            ai_model=None,
+            lawly_provider="ollama",
+            lawly_model="llama3.2:3b",
+            lawly_base_url="http://ollama:11434/",
+        ),
+    )
+    monkeypatch.setattr(lawly.httpx, "AsyncClient", lambda **_kwargs: MockClient())
+
+    generation, citations = await lawly.ask_lawly(
+        RoleName.REGISTRY_OFFICER,
+        "How should a fair administrative process be organised?",
+    )
+
+    assert generation.answer == "Review the process fairly."
+    assert [citation["article"] for citation in citations] == ["47"]
+
+
+@pytest.mark.asyncio
+async def test_lawly_reports_provider_http_errors_distinctly(monkeypatch):
+    class MockClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, json):
+            return httpx.Response(
+                500,
+                request=httpx.Request("POST", url),
+                text="model runner failed",
+            )
+
+    monkeypatch.setattr(
+        lawly,
+        "get_settings",
+        lambda: SimpleNamespace(
+            ai_provider="none",
+            ai_api_key=None,
+            ai_model=None,
+            lawly_provider="ollama",
+            lawly_model="llama3.2:3b",
+            lawly_base_url="http://ollama:11434",
+        ),
+    )
+    monkeypatch.setattr(lawly.httpx, "AsyncClient", lambda **_kwargs: MockClient())
+
+    with pytest.raises(lawly.LawlyProviderError, match="provider returned HTTP 500"):
+        await lawly.ask_lawly(
+            RoleName.REGISTRY_OFFICER,
+            "What information should I include?",
+            mode="intake_guidance",
+        )
+
+
+@pytest.mark.asyncio
+async def test_lawly_reports_invalid_model_schema_distinctly(monkeypatch):
+    class MockClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, json):
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={"message": {"content": "{}"}},
+            )
+
+    monkeypatch.setattr(
+        lawly,
+        "get_settings",
+        lambda: SimpleNamespace(
+            ai_provider="none",
+            ai_api_key=None,
+            ai_model=None,
+            lawly_provider="ollama",
+            lawly_model="llama3.2:3b",
+            lawly_base_url="http://ollama:11434",
+        ),
+    )
+    monkeypatch.setattr(lawly.httpx, "AsyncClient", lambda **_kwargs: MockClient())
+
+    with pytest.raises(lawly.LawlyProviderError, match="did not match Lawly's required format"):
+        await lawly.ask_lawly(
+            RoleName.REGISTRY_OFFICER,
+            "What information should I include?",
+            mode="intake_guidance",
+        )
+
+
+def test_lawly_selects_only_relevant_articles():
+    assert lawly.select_lawly_articles(
+        RoleName.REGISTRY_OFFICER,
+        "What information should I include?",
+        "intake_guidance",
+    ) == ("47",)
+    assert lawly.select_lawly_articles(
+        RoleName.REGISTRY_OFFICER,
+        "Explain Article 50 and fair hearing",
+        "chat",
+    ) == ("50",)
+
+
 def test_lawly_redacts_common_identifiers():
     text = (
         "My name is Jane Doe. Email jane@example.com, phone 0712345678, "

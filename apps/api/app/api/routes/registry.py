@@ -37,6 +37,7 @@ from app.services.lawly import (
     LawlyProviderError,
     PROMPT_VERSION,
     ask_lawly,
+    get_lawly_provider_config,
 )
 
 router = APIRouter(prefix="/registry", tags=["Registry"])
@@ -406,14 +407,15 @@ async def triage_registry_complaint(
             detail="Lawly did not return the required triage checklist.",
         )
 
+    lawly_provider, lawly_model = get_lawly_provider_config(settings)
     record = ComplaintAiTriage(
         complaint_id=complaint.id,
-        provider=settings.ai_provider,
+        provider=lawly_provider,
         status="pending_review",
         result_json=json.dumps(
             {
                 "prompt_version": PROMPT_VERSION,
-                "model": settings.ai_model or "gpt-4o-mini",
+                "model": lawly_model,
                 "triage": generation.triage.model_dump(mode="json"),
                 "citations": citations,
             },

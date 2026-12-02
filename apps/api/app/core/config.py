@@ -3,7 +3,11 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[4]
+CONFIG_PATH = Path(__file__).resolve()
+PROJECT_ROOT = next(
+    (parent for parent in CONFIG_PATH.parents if (parent / "apps" / "web").is_dir()),
+    CONFIG_PATH.parents[2],
+)
 
 
 class Settings(BaseSettings):
@@ -25,6 +29,9 @@ class Settings(BaseSettings):
     ai_provider: str = "none"
     ai_api_key: str | None = None
     ai_model: str | None = None
+    lawly_provider: str | None = None
+    lawly_model: str | None = None
+    lawly_base_url: str = "http://localhost:11434"
     document_storage_root: str = "var/documents"
     storage_provider: str = "local"
     ocr_provider: str = "none"

@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.base import RoleName
 from app.models.models import AuditLog, BackgroundJob, ComplaintCategory, User
+from app.services.lawly import get_lawly_provider_config
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -32,10 +33,17 @@ def require_admin(user: User) -> None:
 @router.get("/runtime")
 async def runtime_configuration(user: CurrentUser):
     require_admin(user)
+    lawly_provider, _ = get_lawly_provider_config(settings)
     return {
         "environment": settings.app_env,
         "providers": {
             "ai": settings.ai_provider if settings.ai_api_key else "unconfigured",
+            "lawly": (
+                "unconfigured"
+                if lawly_provider == "none"
+                or (lawly_provider == "openai" and not settings.ai_api_key)
+                else lawly_provider
+            ),
             "ocr": settings.ocr_provider,
             "tts": settings.tts_provider,
             "email": settings.email_provider,
