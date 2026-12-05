@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 revision = "20261205_0006"
@@ -15,6 +15,15 @@ depends_on = None
 def upgrade() -> None:
     with op.get_context().autocommit_block():
         op.execute("ALTER TYPE role_name ADD VALUE IF NOT EXISTS 'finance_officer'")
+
+    if context.is_offline_mode():
+        op.execute(
+            "INSERT INTO roles (id, name, description, created_at, updated_at) "
+            "VALUES (gen_random_uuid(), 'finance_officer'::role_name, "
+            "'Finance Officer role', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+            "ON CONFLICT (name) DO NOTHING"
+        )
+        return
 
     bind = op.get_bind()
     existing = bind.execute(
