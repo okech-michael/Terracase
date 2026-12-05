@@ -76,6 +76,10 @@ const navigation: Record<UserRole, NavItem[]> = {
     { label: "Finance", href: "/finance", icon: Landmark },
     ...commonItems,
   ],
+  finance_officer: [
+    { label: "Financial records", href: "/finance", icon: Landmark },
+    ...commonItems,
+  ],
   advocate: [
     { label: "Overview", href: "/advocate/dashboard", icon: House },
     { label: "Authorised cases", href: "/advocate/cases", icon: BriefcaseBusiness },
@@ -90,6 +94,7 @@ const roleLabels: Record<UserRole, string> = {
   investigator: "Investigation workspace",
   adr_officer: "ADR workspace",
   admin: "Administration",
+  finance_officer: "Finance workspace",
   advocate: "Advocate portal",
 };
 

@@ -76,7 +76,11 @@ async def load_case(db: AsyncSession, case_id: UUID) -> Case:
 @router.get("")
 async def list_cases(db: Db, user: CurrentUser):
     statement = select(Case).options(selectinload(Case.complaint)).order_by(Case.created_at.desc())
-    if user.role.name not in {RoleName.ADMIN, RoleName.REGISTRY_OFFICER}:
+    if user.role.name not in {
+        RoleName.ADMIN,
+        RoleName.REGISTRY_OFFICER,
+        RoleName.FINANCE_OFFICER,
+    }:
         if user.role.name == RoleName.INVESTIGATOR:
             statement = statement.join(CaseAssignment).where(
                 CaseAssignment.user_id == user.id,

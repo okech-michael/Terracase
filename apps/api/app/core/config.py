@@ -1,5 +1,5 @@
 from functools import lru_cache
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,12 +34,38 @@ class Settings(BaseSettings):
     tts_provider: str = "none"
     payment_provider: str = "none"
     email_provider: str = "none"
+    email_smtp_host: str | None = None
+    email_smtp_port: int = Field(default=587, ge=1, le=65535)
+    email_smtp_username: str | None = None
+    email_smtp_password: str | None = None
+    email_from_address: str | None = None
+    email_smtp_starttls: bool = True
+    email_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.app_cors_origins.split(",") if origin.strip()]
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        if self.app_env.strip().lower() not in {"prod", "production"}:
+            return self
+
+        problems = []
+        if len(self.jwt_secret_key) < 32 or self.jwt_secret_key == "change-me-before-production":
+            problems.append("JWT_SECRET_KEY must be replaced with at least 32 characters")
+        if not self.auth_cookie_secure:
+            problems.append("AUTH_COOKIE_SECURE must be true")
+        if not self.cors_origins or any(
+            origin == "*" or not origin.lower().startswith("https://")
+            for origin in self.cors_origins
+        ):
+            problems.append("APP_CORS_ORIGINS must contain only explicit HTTPS origins")
+        if problems:
+            raise ValueError("Unsafe production configuration: " + "; ".join(problems))
+        return self
 
 
 @lru_cache

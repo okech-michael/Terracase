@@ -95,7 +95,9 @@ async def list_jobs(db: Db, user: CurrentUser, status_filter: str | None = None,
         {
             "id": str(item.id), "task_type": item.task_type, "entity_type": item.entity_type,
             "entity_id": item.entity_id, "status": item.status, "attempts": item.attempts,
-            "error_message": item.error_message, "created_at": item.created_at.isoformat(),
+            "error_message": item.error_message,
+            "next_attempt_at": item.next_attempt_at.isoformat() if item.next_attempt_at else None,
+            "created_at": item.created_at.isoformat(),
         }
         for item in jobs
     ]

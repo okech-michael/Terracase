@@ -26,6 +26,7 @@ const roles: UserRole[] = [
   "adr_officer",
   "admin",
   "advocate",
+  "finance_officer",
 ];
 
 export function AdminUsersPage() {

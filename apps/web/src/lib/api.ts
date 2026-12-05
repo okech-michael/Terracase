@@ -9,7 +9,8 @@ export type UserRole =
   | "investigator"
   | "adr_officer"
   | "admin"
-  | "advocate";
+  | "advocate"
+  | "finance_officer";
 
 export interface UserProfile {
   id: string;

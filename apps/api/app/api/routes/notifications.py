@@ -10,7 +10,8 @@ from app.api.routes.auth import get_current_user, record_audit
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.base import RoleName
-from app.models.models import Notification, User
+from app.models.models import BackgroundJob, Notification, User
+from app.services.email import EmailProviderConfigurationError, get_email_provider
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -62,12 +63,44 @@ async def retry_delivery(
     notification = await db.get(Notification, notification_id)
     if not notification:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
-    if notification.channel == "in_app":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="In-app notifications do not require external delivery")
-    if settings.email_provider == "none":
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Email provider is not configured")
+    if notification.channel != "email":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only email notifications can be retried")
     if notification.delivery_status == "delivered":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Notification was already delivered")
+    try:
+        get_email_provider(settings)
+    except EmailProviderConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    idempotency_key = f"notification:{notification.id}:email"
+    job = await db.scalar(
+        select(BackgroundJob)
+        .where(BackgroundJob.idempotency_key == idempotency_key)
+        .with_for_update()
+    )
+    if job and job.status in {"queued", "processing"}:
+        return {
+            "id": str(notification.id),
+            "delivery_status": notification.delivery_status,
+            "replayed": True,
+        }
+    if job:
+        job.status = "queued"
+        job.attempts = 0
+        job.error_message = None
+        job.next_attempt_at = None
+    else:
+        db.add(
+            BackgroundJob(
+                task_type="email_notification",
+                entity_type="notification",
+                entity_id=str(notification.id),
+                idempotency_key=idempotency_key,
+            )
+        )
     notification.delivery_status = "pending"
     notification.last_error = None
     await record_audit(db, "notification_delivery_retried", user.id, request, str(notification.id))

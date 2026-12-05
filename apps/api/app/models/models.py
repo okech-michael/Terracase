@@ -478,6 +478,7 @@ class BackgroundJob(Base, UUIDMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(30), default="queued", nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(String(500))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     idempotency_key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
 
 

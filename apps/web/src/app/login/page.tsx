@@ -17,6 +17,7 @@ const dashboardForRole: Record<UserRole, string> = {
   adr_officer: "/adr/dashboard",
   admin: "/admin/dashboard",
   advocate: "/advocate/dashboard",
+  finance_officer: "/finance",
 };
 
 export default function LoginPage() {

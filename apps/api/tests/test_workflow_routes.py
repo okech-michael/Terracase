@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -7,10 +7,11 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
-from app.api.routes.auth import get_current_user
 from app.api.routes import cases as case_routes
 from app.api.routes import complaints as complaint_routes
-from app.core.config import get_settings
+from app.api.routes import notifications as notification_routes
+from app.api.routes.auth import get_current_user
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.main import app
 from app.models.base import RoleName
@@ -19,6 +20,7 @@ from app.models.models import (
     CaseAssignment,
     CaseAssignmentHistory,
     CaseStatus,
+    BackgroundJob,
     Complaint,
     ComplaintCategory,
     ComplaintInformationRequest,
@@ -27,8 +29,9 @@ from app.models.models import (
     ComplaintStatusHistory,
     Document,
     FinancialObligation,
-    SettlementAgreement,
+    Notification,
     Role,
+    SettlementAgreement,
     User,
 )
 from app.services.storage import LocalDocumentStorage
@@ -150,6 +153,7 @@ async def test_case_assignment_is_exclusive_audited_and_access_scoped(db_session
 async def test_financial_transaction_is_idempotent_and_obligation_capped(db_session, api_client):
     client, set_user = api_client
     admin = await make_user(db_session, RoleName.ADMIN)
+    finance_officer = await make_user(db_session, RoleName.FINANCE_OFFICER)
     registry = await make_user(db_session, RoleName.REGISTRY_OFFICER)
     case = await make_case(db_session)
     obligation = FinancialObligation(
@@ -164,6 +168,11 @@ async def test_financial_transaction_is_idempotent_and_obligation_capped(db_sess
     set_user(registry)
     assert (await client.get("/api/v1/finance/transactions")).status_code == 403
     set_user(admin)
+    assert (await client.get("/api/v1/finance/transactions")).status_code == 200
+    set_user(finance_officer)
+    listed_cases = await client.get("/api/v1/cases")
+    assert listed_cases.status_code == 200
+    assert any(item["id"] == str(case.id) for item in listed_cases.json())
 
     payload = {
         "case_id": str(case.id),
@@ -199,6 +208,85 @@ async def test_financial_transaction_is_idempotent_and_obligation_capped(db_sess
     no_timezone = {**payload, "transaction_at": datetime.now().replace(tzinfo=None).isoformat()}
     invalid_date = await client.post("/api/v1/finance/transactions", json=no_timezone)
     assert invalid_date.status_code == 422
+
+    over_refund = {
+        **payload,
+        "transaction_reference": f"RF-{uuid4().hex}",
+        "transaction_type": "refund",
+        "amount": "41.00",
+        "idempotency_key": f"refund-{uuid4()}",
+    }
+    rejected_refund = await client.post("/api/v1/finance/transactions", json=over_refund)
+    assert rejected_refund.status_code == 409
+
+    reconciled_payment = await client.post(
+        f"/api/v1/finance/transactions/{first.json()['id']}/reconcile",
+        json={"status": "reconciled"},
+    )
+    assert reconciled_payment.status_code == 201
+    refund = {
+        **over_refund,
+        "transaction_reference": f"RF-{uuid4().hex}",
+        "amount": "10.00",
+        "idempotency_key": f"refund-{uuid4()}",
+    }
+    accepted_refund = await client.post("/api/v1/finance/transactions", json=refund)
+    assert accepted_refund.status_code == 201
+    reconciled_refund = await client.post(
+        f"/api/v1/finance/transactions/{accepted_refund.json()['id']}/reconcile",
+        json={"status": "reconciled"},
+    )
+    assert reconciled_refund.status_code == 201
+    balances = await client.get(f"/api/v1/finance/cases/{case.id}/obligations")
+    assert balances.status_code == 200
+    assert balances.json()[0]["paid"] == "30.00"
+    assert balances.json()[0]["remaining"] == "70.00"
+
+
+@pytest.mark.asyncio
+async def test_email_notification_retry_enqueues_an_idempotent_worker_job(
+    db_session, api_client, monkeypatch
+):
+    client, set_user = api_client
+    admin = await make_user(db_session, RoleName.ADMIN)
+    notification = Notification(
+        user_id=admin.id,
+        title="Test email",
+        body="Synthetic test content",
+        channel="email",
+        delivery_status="failed",
+    )
+    db_session.add(notification)
+    await db_session.commit()
+    set_user(admin)
+    monkeypatch.setattr(
+        notification_routes,
+        "settings",
+        Settings(
+            _env_file=None,
+            email_provider="smtp",
+            email_smtp_host="smtp.example.test",
+            email_from_address="noreply@example.test",
+        ),
+    )
+
+    url = f"/api/v1/notifications/{notification.id}/retry"
+    first = await client.post(url)
+    replay = await client.post(url)
+
+    assert first.status_code == 202
+    assert first.json()["delivery_status"] == "pending"
+    assert replay.status_code == 202
+    assert replay.json()["replayed"] is True
+    jobs = list(
+        await db_session.scalars(
+            select(BackgroundJob).where(
+                BackgroundJob.idempotency_key == f"notification:{notification.id}:email"
+            )
+        )
+    )
+    assert len(jobs) == 1
+    assert jobs[0].status == "queued"
 
 
 @pytest.mark.asyncio
@@ -237,7 +325,10 @@ async def test_adr_settlement_requires_both_parties_and_creates_obligation(db_se
     set_user(adr_officer)
     session = await client.post(
         f"/api/v1/adr/referrals/{referral_id}/sessions",
-        json={"scheduled_at": "2026-12-03T10:00:00+03:00", "location": "Nairobi"},
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "location": "Nairobi",
+        },
     )
     assert session.status_code == 201
     agreement_response = await client.post(

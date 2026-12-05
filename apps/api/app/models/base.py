@@ -32,3 +32,4 @@ class RoleName(str, enum.Enum):
     ADR_OFFICER = "adr_officer"
     ADMIN = "admin"
     ADVOCATE = "advocate"
+    FINANCE_OFFICER = "finance_officer"

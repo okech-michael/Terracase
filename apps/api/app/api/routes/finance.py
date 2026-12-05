@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.auth import get_current_user, record_audit
@@ -23,7 +23,7 @@ from app.models.models import (
 router = APIRouter(prefix="/finance", tags=["Financial reconciliation"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
-FINANCE_ROLES = {RoleName.ADMIN}
+FINANCE_ROLES = {RoleName.ADMIN, RoleName.FINANCE_OFFICER}
 
 
 class InstalmentCreate(BaseModel):
@@ -44,7 +44,7 @@ class TransactionCreate(BaseModel):
     transaction_reference: str = Field(min_length=1, max_length=120)
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
-    transaction_type: str = Field(default="payment", min_length=1, max_length=30)
+    transaction_type: Literal["payment", "refund", "adjustment", "other"] = "payment"
     channel: str = Field(min_length=1, max_length=30)
     transaction_at: datetime
     idempotency_key: str = Field(min_length=1, max_length=120)
@@ -69,6 +69,14 @@ def require_finance_role(user: User) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Financial records access required")
 
 
+def net_transaction_amount():
+    return case(
+        (FinancialTransaction.transaction_type == "payment", FinancialTransaction.amount),
+        (FinancialTransaction.transaction_type == "refund", -FinancialTransaction.amount),
+        else_=Decimal("0.00"),
+    )
+
+
 @router.get("/cases/{case_id}/obligations")
 async def list_obligations(case_id: UUID, db: Db, user: CurrentUser):
     require_finance_role(user)
@@ -77,11 +85,16 @@ async def list_obligations(case_id: UUID, db: Db, user: CurrentUser):
     )
     results = []
     for item in obligations:
-        paid = await db.scalar(select(func.coalesce(func.sum(FinancialTransaction.amount), 0)).where(
-            FinancialTransaction.obligation_id == item.id,
-            FinancialTransaction.status == "reconciled",
-            FinancialTransaction.transaction_type == "payment",
-        ))
+        net_paid = await db.scalar(
+            select(
+                func.coalesce(func.sum(net_transaction_amount()), Decimal("0.00"))
+            ).where(
+                FinancialTransaction.obligation_id == item.id,
+                FinancialTransaction.status == "reconciled",
+                FinancialTransaction.transaction_type.in_(("payment", "refund")),
+            )
+        )
+        paid = min(max(net_paid, Decimal("0.00")), item.amount)
         results.append({
             "id": str(item.id),
             "case_id": str(item.case_id),
@@ -162,13 +175,34 @@ async def record_transaction(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Obligation not found for this case")
         if obligation.currency != payload.currency:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction and obligation currencies must match")
-        previously_paid = await db.scalar(select(func.coalesce(func.sum(FinancialTransaction.amount), 0)).where(
-            FinancialTransaction.obligation_id == obligation.id,
-            FinancialTransaction.status.in_(("recorded", "reconciled")),
-            FinancialTransaction.transaction_type == "payment",
-        ))
-        if previously_paid + payload.amount > obligation.amount:
+        net_amount = await db.scalar(
+            select(
+                func.coalesce(func.sum(net_transaction_amount()), Decimal("0.00"))
+            ).where(
+                FinancialTransaction.obligation_id == obligation.id,
+                FinancialTransaction.status.in_(("recorded", "reconciled")),
+                FinancialTransaction.transaction_type.in_(("payment", "refund")),
+            )
+        )
+        available = max(net_amount, Decimal("0.00"))
+        if payload.transaction_type == "payment" and available + payload.amount > obligation.amount:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Transaction exceeds the remaining obligation")
+        if payload.transaction_type == "refund" and payload.amount > available:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Refund exceeds the amount recorded against this obligation")
+    elif payload.transaction_type == "refund":
+        net_amount = await db.scalar(
+            select(
+                func.coalesce(func.sum(net_transaction_amount()), Decimal("0.00"))
+            ).where(
+                FinancialTransaction.case_id == case.id,
+                FinancialTransaction.obligation_id.is_(None),
+                FinancialTransaction.currency == payload.currency,
+                FinancialTransaction.status.in_(("recorded", "reconciled")),
+                FinancialTransaction.transaction_type.in_(("payment", "refund")),
+            )
+        )
+        if payload.amount > max(net_amount, Decimal("0.00")):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Refund exceeds the amount recorded for this case")
     transaction = FinancialTransaction(
         case_id=payload.case_id,
         obligation_id=payload.obligation_id,

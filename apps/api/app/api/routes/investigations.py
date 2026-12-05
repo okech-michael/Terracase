@@ -282,6 +282,7 @@ async def request_audio_briefing(
     else:
         job.status = "queued"
         job.error_message = None
+        job.next_attempt_at = None
     await db.flush()
     await record_audit(db, "case_audio_briefing_queued", user.id, request, str(briefing.id))
     await db.commit()

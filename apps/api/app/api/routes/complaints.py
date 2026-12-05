@@ -406,6 +406,7 @@ async def extract_document_text(
         if background_job:
             background_job.status = "queued"
             background_job.error_message = None
+            background_job.next_attempt_at = None
         else:
             db.add(BackgroundJob(
                 task_type="document_extract",

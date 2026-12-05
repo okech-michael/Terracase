@@ -44,6 +44,7 @@ ACCOUNTS = {
     "demo.advocate@example.com": ("Peter Demo Advocate", RoleName.ADVOCATE),
     "demo.adr@example.com": ("Nia Demo ADR Officer", RoleName.ADR_OFFICER),
     "demo.huduma@example.com": ("Sam Demo Huduma Staff", RoleName.HUDUMA_STAFF),
+    "demo.finance@example.com": ("Maya Demo Finance Officer", RoleName.FINANCE_OFFICER),
 }
 
 
